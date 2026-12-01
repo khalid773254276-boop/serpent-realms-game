@@ -173,7 +173,8 @@ export class CameraRig {
     const desired = this.desired.set(t.x + dir.x * allowed, t.y + dir.y * allowed, t.z + dir.z * allowed);
     const gHere = world.groundHeight(desired.x, desired.z);
     if (desired.y < gHere + 0.42) desired.y = gHere + 0.42;
-    // Keep the player camera above the waterline; underwater fog was obscuring the entire game.\n    if (_sim.inWater) desired.y = Math.max(desired.y, WATER_LEVEL + 0.85);
+    // Keep the player camera above the waterline; underwater fog was obscuring the entire game.
+    if (_sim.inWater) desired.y = Math.max(desired.y, WATER_LEVEL + 0.85);
     this.groundClearance = desired.y - gHere;
 
     if (instant) this.pos.copy(desired);
