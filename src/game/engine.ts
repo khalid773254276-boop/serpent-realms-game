@@ -118,23 +118,25 @@ export class GameEngine {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.38;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.hooks.onError("Graphics context lost. Please reload."); });
 
     this.scene.background = FOG_COLOR.clone();
-    this.baseFog = q.mobile ? 0.0145 : 0.0105;
+    this.baseFog = q.mobile ? 0.0105 : 0.0085;
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, this.baseFog);
     this.sky = createSky();
     this.scene.add(this.sky);
     this.scene.environment = createEnvironment(renderer);
     this.scene.environmentIntensity = 1.1;
 
-    const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x55662c, 1.1);
+    const hemi = new THREE.HemisphereLight(0xd9edff, 0x82945b, 1.75);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff0d0, 3.4);
+    const sun = new THREE.DirectionalLight(0xfff3dc, 3.8);
     sun.castShadow = true;
+    // Lift shadowed forest detail without removing contact shadows.
+    sun.shadow.intensity = 0.68;
     sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     const e = q.shadowExtent;
     Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 1, far: 220 });
@@ -368,7 +370,7 @@ export class GameEngine {
 
     // underwater tint when the camera dips below the water line
     const underwater = this.camera.position.y < WATER_LEVEL && terrainHeight(this.camera.position.x, this.camera.position.z) < WATER_LEVEL;
-    (this.scene.fog as THREE.FogExp2).density = underwater ? 0.09 : this.baseFog;
+    (this.scene.fog as THREE.FogExp2).density = underwater ? 0.028 : this.baseFog;
   }
 
   private pushHud(force: boolean, sensing = false) {
