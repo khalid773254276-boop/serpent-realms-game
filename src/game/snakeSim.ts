@@ -472,6 +472,13 @@ export class SnakeSim {
         const wgt = 1 - smoothstep(0, liftLen, s);
         y += this.lift * wgt * wgt * (3 - 2 * wgt) * 1.0;
       }
+      if (this.inWater) {
+        // Float the body at the waterline while keeping the head and neck clearly above it.
+        const headRise = 0.92 * k * (1 - smoothstep(0.12 * k, 1.45 * k, s));
+        const gentleBob = Math.sin(this.time * 1.7 - s * 0.55) * 0.018 * k;
+        const floatY = WATER_LEVEL - this.h[i] * 0.12 + headRise + gentleBob;
+        y = Math.max(y, floatY);
+      }
       // roll smoothing neighbours
       this.cy[i] = y;
     }
