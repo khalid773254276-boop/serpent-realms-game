@@ -7,7 +7,7 @@
 // Smoothing, strike punch, speed FOV, terrain and trunk collision are shared by all three.
 // The boom is aspect-aware so portrait phones still frame the whole head + neck.
 import * as THREE from "three";
-import { World } from "./world";
+import { World, WATER_LEVEL } from "./world";
 import { SnakeSim } from "./snakeSim";
 import { clamp, lerp } from "./noise";
 import type { Settings } from "./state";
@@ -18,7 +18,7 @@ export class CameraRig {
   yaw = 0;
   pitch = 0.34;
   dist = 4.2;
-  mode: CameraMode = "follow";
+  mode: CameraMode = "steady";
   lookActive = false;
   collisionShrink = 0;
   groundClearance = 0;
@@ -164,7 +164,7 @@ export class CameraRig {
       const d = (i / steps) * this.dist;
       const px = t.x + dir.x * d, py = t.y + dir.y * d, pz = t.z + dir.z * d;
       const g = world.groundHeight(px, pz);
-      if (py < g + 0.3 || world.sphereHitsTree(px, py, pz, 0.28)) {
+      if (py < g + 0.3 || (_sim.inWater && py < WATER_LEVEL + 0.55) || world.sphereHitsTree(px, py, pz, 0.28)) {
         allowed = Math.max(0.85, ((i - 1) / steps) * this.dist);
         break;
       }
@@ -173,6 +173,7 @@ export class CameraRig {
     const desired = this.desired.set(t.x + dir.x * allowed, t.y + dir.y * allowed, t.z + dir.z * allowed);
     const gHere = world.groundHeight(desired.x, desired.z);
     if (desired.y < gHere + 0.42) desired.y = gHere + 0.42;
+    // Keep the player camera above the waterline; underwater fog was obscuring the entire game.\n    if (_sim.inWater) desired.y = Math.max(desired.y, WATER_LEVEL + 0.85);
     this.groundClearance = desired.y - gHere;
 
     if (instant) this.pos.copy(desired);
@@ -183,6 +184,7 @@ export class CameraRig {
       this.pos.lerp(desired, k);
       const g2 = world.groundHeight(this.pos.x, this.pos.z);
       if (this.pos.y < g2 + 0.38) this.pos.y = g2 + 0.38;
+      if (_sim.inWater) this.pos.y = Math.max(this.pos.y, WATER_LEVEL + 0.85);
     }
     const pp = { x: this.pos.x, z: this.pos.z };
     if (this.pos.y < 20 && world.resolveTrees(pp, 0.36)) {
