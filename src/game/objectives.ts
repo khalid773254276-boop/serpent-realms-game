@@ -53,8 +53,9 @@ export class Objectives {
     return this.index >= OBJECTIVE_DEFS.length;
   }
 
-  onEat(kind: string, length: number, _timeAlive: number, _health: number) {
+  onEat(kind: string, length: number, _timeAlive: number, _health: number, score?: number) {
     this.counter++;
+    if (typeof score === "number") this.score = score;
     if (kind === "rabbit") this.rabbits++;
     this.length = length;
     this.check();

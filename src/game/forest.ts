@@ -181,35 +181,57 @@ function buildBush(variant: number): THREE.BufferGeometry {
 }
 
 /** Fern fronds: single quad per frond bent upwards, with full-card UVs */
+/**
+ * Fern: a ring of arching fronds around a raised crown. Each frond is a 3-segment strip that lifts
+ * then droops, with outward-leaning normals, so it reads as a 3D rosette from any camera angle
+ * instead of the flat pancake a single horizontal card produces.
+ */
 function buildFernCards(): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  const n = 5;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + 0.4;
+  const fronds = 7;
+  const rows = [0, 0.32, 0.66, 1];
+  for (let i = 0; i < fronds; i++) {
+    const a = (i / fronds) * Math.PI * 2 + (i % 2) * 0.22;
     const dx = Math.cos(a), dz = Math.sin(a);
-    const L = 1.0;
-    const w = 0.9;
-    const mk = (t: number, side: number) => V(dx * L * t * 0.95 - dz * w * 0.5 * side * (0.6 + 0.4 * t), 0.06 + Math.sin(t * 1.5) * 0.42 * L, dz * L * t * 0.95 + dx * w * 0.5 * side * (0.6 + 0.4 * t));
-    // two-segment bent card (UV v split)
-    const rows = [0, 0.5, 1];
+    // lift first, then arch over and droop at the tip
+    const arc = (t: number) => 0.1 + Math.sin(t * 2.1) * 0.62 - t * t * 0.5;
+    const spread = (t: number) => 0.12 + t * 0.98;
+    const width = (t: number) => 0.3 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.08)) + 0.05;
+    const mk = (t: number, side: number) => {
+      const along = spread(t);
+      const w = width(t) * side;
+      return V(dx * along - dz * w, arc(t) + t * 0.04, dz * along + dx * w);
+    };
+    const normal = (t: number) => {
+      // blend an upward normal at the base into an outward normal towards the tip
+      const up = 1 - t * 0.75;
+      const out = V(dx * (1 - up) * 1.4, up, dz * (1 - up) * 1.4);
+      return out.normalize();
+    };
     const base = b.count;
-    const nrm = V(0, 1, 0);
     for (const t of rows) {
-      b.vert(mk(t, -1), nrm, 0, t, 0.5 + 0.5 * t);
-      b.vert(mk(t, 1), nrm, 1, t, 0.5 + 0.5 * t);
+      const n = normal(t);
+      for (const side of [-1, 1]) {
+        const p = mk(t, side);
+        b.vert(p, n, side < 0 ? 0 : 1, t, 0.45 + 0.55 * t);
+      }
     }
-    for (let r = 0; r < 2; r++) {
+    for (let r = 0; r < rows.length - 1; r++) {
       const a0 = base + r * 2;
       b.idx.push(a0, a0 + 1, a0 + 3, a0, a0 + 3, a0 + 2);
     }
+    // back faces (double-sided frond without paying for DoubleSide on the whole material)
     const b2 = b.count;
     for (const t of rows) {
-      b.vert(mk(t, -1), nrm, 0, t, 0.5 + 0.5 * t);
-      b.vert(mk(t, 1), nrm, 1, t, 0.5 + 0.5 * t);
+      const n = normal(t).multiplyScalar(-1);
+      for (const side of [1, -1]) {
+        const p = mk(t, side);
+        b.vert(p, n, side < 0 ? 0 : 1, t, 0.45 + 0.55 * t);
+      }
     }
-    for (let r = 0; r < 2; r++) {
+    for (let r = 0; r < rows.length - 1; r++) {
       const a0 = b2 + r * 2;
-      b.idx.push(a0, a0 + 3, a0 + 1, a0, a0 + 2, a0 + 3);
+      b.idx.push(a0, a0 + 1, a0 + 3, a0, a0 + 3, a0 + 2);
     }
   }
   return b.build();

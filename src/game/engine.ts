@@ -154,7 +154,7 @@ export class GameEngine {
       if (!this.alive) return;
       this.buildLightsAndSky();
       this.scene.environment = createEnvironment(this.renderer);
-      this.scene.environmentIntensity = 1.05;
+      this.scene.environmentIntensity = 1.35;
 
       this.progress(1, "Shaping the land");
       await nextFrame();
@@ -206,6 +206,7 @@ export class GameEngine {
       this.renderer.render(this.scene, this.camera);
       if (!this.alive) return;
 
+      this.configureShadows();
       this.progress(7, "Ready");
       this.ready = true;
       this.initialised = true;
@@ -294,22 +295,41 @@ export class GameEngine {
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, this.baseFog);
     this.sky = createSky();
     this.scene.add(this.sky);
-    const hemi = new THREE.HemisphereLight(0xd6ecff, 0x5d7030, 1.15);
+    const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6a7d38, 1.85);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff3dc, 3.9);
+    const sun = new THREE.DirectionalLight(0xfff3dc, 3.1);
     sun.castShadow = q.shadows;
     sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     const e = q.shadowExtent;
-    Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 1, far: 260 });
+    Object.assign(sun.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 20, far: 190 });
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.bias = -0.00032;
-    sun.shadow.normalBias = 0.045;
+    sun.shadow.camera.layers.enableAll();
+    sun.shadow.bias = -0.00018;
+    sun.shadow.normalBias = 0.03;
     this.scene.add(sun, sun.target);
     this.sun = sun;
     const lz = SUN_DIR.clone();
     const lx = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lz).normalize();
     const ly = new THREE.Vector3().crossVectors(lz, lx);
     this.sunBasis = { x: lx, y: ly };
+  }
+
+  /** Explicit cast/receive flags: a single missed flag silently removes the snake's contact shadow. */
+  private configureShadows() {
+    const cast = [this.snakeMesh.group, this.forest.group];
+    for (const root of cast) {
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if ((m as THREE.InstancedMesh).isInstancedMesh) {
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      });
+    }
+    this.terrain.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) m.receiveShadow = true;
+    });
   }
 
   private describeRenderer() {
@@ -636,7 +656,7 @@ export class GameEngine {
     const names = { mouse: "Field mouse", frog: "Tree frog", rabbit: "Wild rabbit" } as const;
     this.message = `+${prey.def.points}  ${names[prey.kind]} devoured`;
     this.messageId++;
-    this.objectives.onEat(prey.kind, this.sim.length, this.timeAlive, this.health);
+    this.objectives.onEat(prey.kind, this.sim.length, this.timeAlive, this.health, this.score);
     if (this.objectives.justCompleted) {
       this.message = `Objective complete — ${this.objectives.justCompleted}`;
       this.messageId++;
@@ -661,7 +681,7 @@ export class GameEngine {
       const ax = target.dot(lx), ay = target.dot(ly);
       target.addScaledVector(lx, Math.round(ax / texel) * texel - ax).addScaledVector(ly, Math.round(ay / texel) * texel - ay);
       this.sun.target.position.copy(target);
-      this.sun.position.copy(target).addScaledVector(SUN_DIR, 120);
+      this.sun.position.copy(target).addScaledVector(SUN_DIR, 95);
       this.sun.target.updateMatrixWorld();
     }
     const underwater = this.camera.position.y < WATER_LEVEL && terrainHeight(this.camera.position.x, this.camera.position.z) < WATER_LEVEL;
