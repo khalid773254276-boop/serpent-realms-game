@@ -67,17 +67,30 @@ export function SettingsPanel({ settings, onChange, diag }: Props) {
       <fieldset className="setting-group">
         <legend>Camera</legend>
         <div className="segmented">
-          {(["follow", "orbit", "cinematic"] as const).map((m) => (
+          {(["steady", "orbit", "cinematic"] as const).map((m) => (
             <button
               key={m}
               className={settings.cameraMode === m ? "seg on" : "seg"}
               onClick={() => set("cameraMode", m)}
               data-testid={`camera-${m}`}
             >
-              {m === "follow" ? "Follow" : m === "orbit" ? "Orbit" : "Cinematic"}
+              {m === "steady" ? "Steady" : m === "orbit" ? "Orbit" : "Cinematic"}
             </button>
           ))}
         </div>
+        <label className="range-row">
+          <span>Snake speed</span>
+          <input
+            type="range"
+            min={50}
+            max={250}
+            step={5}
+            value={Math.round(settings.speedMultiplier * 100)}
+            onChange={(e) => set("speedMultiplier", Number(e.target.value) / 100)}
+            data-testid="speed-multiplier-range"
+          />
+          <b>{settings.speedMultiplier.toFixed(2)}×</b>
+        </label>
         <label className="range-row">
           <span>Sensitivity</span>
           <input
