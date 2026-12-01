@@ -30,14 +30,16 @@ internal rAF loop so tests can step the simulation deterministically.
 | `npx vite build` | production bundle builds | ok (single `dist/index.html`) |
 | `npx tsx tests/sim.test.ts` | 15 headless sim tests: terrain determinism/relief, water, spawn clearing, height field, trunk collision, snake anatomy, ground contact, locomotion, lateral undulation, hill penetration, head-vs-trunk, strike, growth, camera collision, prey species table | **15 passed** |
 | `npx tsx tests/state.test.ts` | 11 store tests: boot phase, transition sequence + notify-once, pendingStart, loading clamp, settings normalisation, save round-trip/corruption, objectives, quality tiers, region data, reset | **11 passed** |
-| `node tests/e2e/shot.mjs tests/e2e/<scenario>.mjs` | headless-Chromium scenarios, see below | **7/7 scenarios pass** |
+| `npx tsx tests/preySpawn.test.ts` | 8 prey lifecycle tests: species counts, spawn-point identity, reset restores animals exactly, swallowed prey are recycled, 12 hunt/quit/restart cycles, habitat mix, idempotent reset | **8 passed** |
+| `node tests/e2e/shot.mjs tests/e2e/<scenario>.mjs` | headless-Chromium scenarios, see below | **10/10 scenarios pass** |
 
 e2e scenarios (`tests/e2e/`): `boot` (clicks BEGIN THE HUNT at paint time under CPU throttle and
 asserts gameplay is reached without bouncing to the menu), `play`, `rules` (eat/grow/hunger/bulge/
 pause/resume/death/restart/water), `nan` (no NaN geometry across ~1.4 k meshes), `touch` (Android UA,
 real touch events, joystick + look + strike), `regions` (settings apply live, world map locks,
 pause/resume, objective advances on kill), `save` (kill → death → banked score → restart → reload keeps
-progression), `menu`, `hud`. The Playwright/Chromium binary is installed
+progression), `prey` (five hunt → quit-to-menu → restart cycles never shrink the population, and every
+animal returns to its spawn point), `menu`, `hud`. The Playwright/Chromium binary is installed
 outside the repo (`PW_CHROMIUM`, `LD_LIBRARY_PATH`); see `tests/e2e/lib.mjs`.
 
 ## Verified behaviour
@@ -58,22 +60,59 @@ outside the repo (`PW_CHROMIUM`, `LD_LIBRARY_PATH`); see `tests/e2e/lib.mjs`.
   with boom shrink, speed FOV. Proven over 6 000 frames: never below terrain, never inside a trunk.
 * **Controls**: landscape-primary HUD, portrait re-layout, bottom-left joystick, right-side look drag,
   simultaneous move+look, sprint, recenter, strike, pause; no page scroll; state survives rotation.
+* **Prey lifecycle**: animals are recycled rather than destroyed when swallowed. Quitting to the menu
+  or restarting returns every animal — hunted or living — to its designated spawn point, so repeated
+  sessions never drain the forest. Species counts and habitat rules are preserved across resets.
 * **Systems**: hunting/feeding, growth ladder, objective chain, pause/settings/death/restart,
-  save/load (localStorage `serpent-realms/save/v1`), quality tiers Low/Medium/High with adaptive
-  resolution and a 30 FPS fallback.
+  save/load (localStorage `serpent-realms/save/v1`), quality tiers Low/Medium/High with runtime
+  adaptive resolution (Low tier targets a 1/30 s budget).
 
-## Performance (measured, SwiftShader software raster, 1280×720, desktop tier)
+## Performance
+
+> **Read this before quoting any number below.** Every measurement here was taken in headless
+> Chromium using the **SwiftShader software rasteriser** (no GPU). SwiftShader renders on the CPU, so
+> its frame times are 1–2 orders of magnitude slower than a real GPU and say **nothing** about frame
+> rates on a phone. No physical Android device or emulator was available during development.
+> **No real-device FPS has been measured or verified, and no "60 FPS capable" claim is made.**
+
+### What was actually measured (SwiftShader, 1280×720, desktop quality tier)
+
+These are *scene complexity* figures. They are meaningful because draw calls and triangle counts are
+what determine GPU cost — they are the numbers to compare between builds, not the wall-clock times.
 
 | metric | value |
 |---|---|
 | draw calls / triangles, gameplay view | **274 / 867 k** |
-| same without vegetation | 185 / 250 k |
-| forest InstancedMeshes in scene / visible | 345 / ~230 (was 1071 / 428) |
+| same scene with vegetation hidden | 185 / 250 k |
+| forest InstancedMeshes in scene / visible | 345 / ~230 (before the scatter refactor: 1071 / 428) |
 | geometries / textures resident | ~190 / 31 |
-| mobile "low" tier (Android UA) | 195 calls / 236 k tris, pixelRatio ≤1.25, 1024 shadow map, density 0.45 |
+| low tier under an Android user agent | 195 calls / 236 k tris, pixelRatio ≤1.25, 1024 shadow map, density 0.45 |
 
-SwiftShader is CPU-only, so these are *relative* costs, not device frame rates. No physical Android
-device was available; frame-time claims for real hardware are untested.
+The scatter refactor (bucketing ground cover into larger instanced blocks) is the reason draw calls
+fell from **470 to 274** with no visible change — that reduction is real and GPU-relevant.
+
+### CPU simulation cost (measured, but on this sandbox's CPU)
+
+Measured by directly invoking `engine.step()` in a loop with rendering excluded, so these *are*
+CPU times and are independent of the rasteriser — though the absolute numbers depend on this
+machine's CPU, not a phone's.
+
+| tier | total step | snake rebuild | of which `computeVertexNormals` |
+|---|---|---|---|
+| desktop | 6.08 ms | 5.4 ms (89 %) | 2.0 ms |
+| low | 3.42 ms | 2.67 ms (78 %) | 1.76 ms |
+
+The snake mesh is rebuilt every frame and dominates simulation CPU time. On a mid-range phone this
+would be a meaningful share of a 16.7 ms budget. **This is a known open issue, not a solved one** —
+see "Next priorities".
+
+### Quality tiers and adaptive resolution
+
+The tiers are real and configurable: Low / Medium / High set pixel-ratio cap, shadow-map size,
+world density and view distance, and Low targets a 1/30 s frame budget. The engine also adjusts the
+pixel ratio at runtime based on a rolling average of frame times. That the *mechanism* exists and is
+unit-tested is verifiable; that it achieves 60 FPS on any specific device is **not** — it has never
+been run on real hardware.
 
 ## Architecture (`src/game`)
 
@@ -101,10 +140,20 @@ device was available; frame-time claims for real hardware are untested.
 * Audio is procedural WebAudio ambience, not recorded assets; no music track yet.
 * Shadows are a single cascaded-less directional map; distant shadow quality drops off with the
   frustum extent.
+* **The snake mesh is rebuilt every frame and dominates CPU simulation cost** (~5.4 ms of a 6.1 ms
+  step on the desktop tier, ~2.7 ms of 3.4 ms on low). It also allocates a `Float32Array` per frame.
+  This is a known open performance issue; it has not been optimised yet and has never been profiled
+  on real hardware.
+* No mouse-wheel/keyboard camera zoom: distance is adjustable by pinch on touch devices only.
 
 ## Next priorities
 
-1. Device QA on real Android (Chrome + TWA), orientation lock, and a measured frame budget per tier.
-2. Snake animation polish: coil-rest pose, climbing over logs/rocks, per-scale micro-detail LOD.
-3. Chapter II Mountain Kingdom using the existing region generator contract.
-4. Imported audio and a music layer with ducking.
+1. **Cut per-frame snake CPU cost** (the largest known perf risk): rebuild the mesh only when the
+   pose actually changes, replace the manual `computeVertexNormals` pass, and reuse the per-frame
+   `Float32Array` instead of allocating.
+2. Device QA on real Android (Chrome + TWA), orientation lock, and a measured frame budget per tier —
+   nothing about real-device FPS is known yet.
+3. Mouse-wheel / keyboard camera zoom for desktop (pinch-only today).
+4. Snake animation polish: coil-rest pose, climbing over logs/rocks, per-scale micro-detail LOD.
+5. Chapter II Mountain Kingdom using the existing region generator contract.
+6. Imported audio and a music layer with ducking.

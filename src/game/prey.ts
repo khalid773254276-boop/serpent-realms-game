@@ -192,11 +192,15 @@ export class Prey {
   marker: THREE.Sprite;
   def: KindDef;
   alive = true;
+  /** the point this animal was placed at when the world was built: reset() returns it here */
+  readonly spawnX: number;
+  readonly spawnZ: number;
 
   constructor(public kind: PreyKind, x: number, z: number, world: World) {
     this.def = KINDS[kind];
     this.mesh = buildMesh(kind);
     this.x = x; this.z = z;
+    this.spawnX = x; this.spawnZ = z;
     this.y = world.groundHeight(x, z);
     this.mesh.position.set(x, this.y, z);
     const mat = new THREE.SpriteMaterial({ map: getShared().ringTex, transparent: true, depthTest: false, depthWrite: false, opacity: 0, color: 0xffe28a, fog: false });
@@ -299,6 +303,8 @@ export class Prey {
 export class PreyManager {
   readonly group = new THREE.Group();
   list: Prey[] = [];
+  /** animals that have been swallowed: recycled by reset() instead of being destroyed */
+  private eaten: Prey[] = [];
   private respawnQueue: { t: number; kind: PreyKind }[] = [];
 
   constructor(private world: World) {
@@ -349,37 +355,108 @@ export class PreyManager {
         mk.position.set(0, 0.35 + d * 0.01, 0);
       } else mk.visible = false;
     }
+    // Swallowed animals are moved to `eaten` and recycled, never discarded: the object (and its
+    // mesh) is the animal's identity, so reset() can put the same animal back at its home point.
     for (let i = this.list.length - 1; i >= 0; i--) {
-      if (!this.list[i].alive) {
-        this.group.remove(this.list[i].mesh);
-        this.respawnQueue.push({ t: 8 + Math.random() * 8, kind: this.list[i].kind });
+      const p = this.list[i];
+      if (!p.alive) {
+        this.group.remove(p.mesh);
         this.list.splice(i, 1);
+        this.eaten.push(p);
+        this.respawnQueue.push({ t: 8 + Math.random() * 8, kind: p.kind });
       }
     }
     for (let i = this.respawnQueue.length - 1; i >= 0; i--) {
       this.respawnQueue[i].t -= dt;
       if (this.respawnQueue[i].t <= 0) {
-        this.spawn(this.respawnQueue[i].kind, sx, sz, 35, 70);
+        const kind = this.respawnQueue[i].kind;
+        // only recycle when that species is genuinely below its population target
+        const live = this.countKind(kind);
+        const revived = live < KINDS[kind].count ? this.eaten.find((p) => p.kind === kind) : undefined;
         this.respawnQueue.splice(i, 1);
+        if (revived) {
+          // a previously eaten animal returns somewhere out of sight rather than popping in
+          this.eaten.splice(this.eaten.indexOf(revived), 1);
+          this.reuse(revived, sx + (Math.random() - 0.5) * 40, sz + (Math.random() - 0.5) * 40, true);
+        } else {
+          this.spawn(kind, sx, sz, 35, 70);
+        }
       }
     }
   }
 
-  /** Re-seed the population for a fresh hunt (position + behaviour only, meshes are reused). */
+  /** Put an animal back in the world at a valid, dry, habitat-correct point near (x, z). */
+  private reuse(p: Prey, x: number, z: number, scatter: boolean) {
+    const def = KINDS[p.kind];
+    let px = x, pz = z;
+    if (scatter) {
+      for (let tries = 0; tries < 40; tries++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 30 + Math.random() * 30;
+        const cx = clamp(x + Math.cos(a) * r, -PLAY_RADIUS + 6, PLAY_RADIUS - 6);
+        const cz = clamp(z + Math.sin(a) * r, -PLAY_RADIUS + 6, PLAY_RADIUS - 6);
+        if (Math.hypot(cx, cz) > PLAY_RADIUS - 6) continue;
+        if (this.world.groundHeight(cx, cz) < WATER_LEVEL + 0.2) continue;
+        if (def.habitat === "open" && this.world.treeNearish(cx, cz, 2.2)) continue;
+        if (def.habitat === "cover" && !this.world.treeNearish(cx, cz, 9)) continue;
+        px = cx; pz = cz;
+        break;
+      }
+    }
+    p.x = px;
+    p.z = pz;
+    p.y = this.world.groundHeight(px, pz);
+    p.heading = Math.random() * Math.PI * 2;
+    p.state = "graze";
+    p.stateT = 1 + Math.random() * 3;
+    p.speed = 0;
+    p.alive = true;
+    p.eatenT = 0;
+    p.mesh.scale.setScalar(1);
+    p.mesh.visible = true;
+    p.mesh.position.set(p.x, p.y, p.z);
+    p.marker.visible = false;
+    if (!this.list.includes(p)) this.list.push(p);
+    if (!p.mesh.parent) this.group.add(p.mesh);
+  }
+
+  /**
+   * Re-seed the population for a fresh hunt.
+   *
+   * Everything the player hunted comes back to its designated spawn point, plus any animals that
+   * were already eaten (they are recycled rather than deleted), so the forest is never emptied by
+   * repeated runs. Species, habitat rules and the original per-species counts are preserved.
+   */
   reset() {
     this.respawnQueue.length = 0;
+    // 1. living animals go home
     for (const p of this.list) {
-      p.state = "graze";
-      p.stateT = 1 + Math.random() * 3;
-      p.speed = 0;
-      p.alive = true;
-      p.mesh.scale.setScalar(1);
-      p.mesh.visible = true;
+      this.reuse(p, p.spawnX, p.spawnZ, false);
+    }
+    // 2. every animal the player swallowed comes back too. Terrain is static, so the home point
+    //    recorded at construction is still a valid, dry, habitat-correct spot.
+    for (const p of this.eaten) {
+      this.reuse(p, p.spawnX, p.spawnZ, false);
+    }
+    this.eaten.length = 0;
+    // 3. last resort: if the world ever failed to place an animal, restore the species count.
+    //    (Cannot trigger with the current static world; kept so a future dynamic world self-heals.)
+    for (const kind of Object.keys(KINDS) as PreyKind[]) {
+      const want = KINDS[kind].count;
+      for (let i = this.countKind(kind); i < want; i++) {
+        this.spawn(kind, 0, 0, kind === "mouse" ? 12 : 8, 100);
+      }
     }
   }
 
+  private countKind(kind: PreyKind) {
+    let n = 0;
+    for (const p of this.list) if (p.kind === kind) n++;
+    return n;
+  }
+
   dispose() {
-    for (const p of this.list) {
+    for (const p of [...this.list, ...this.eaten]) {
       p.mesh.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
@@ -390,7 +467,24 @@ export class PreyManager {
       });
     }
     this.list.length = 0;
+    this.eaten.length = 0;
+    this.respawnQueue.length = 0;
     this.group.clear();
+  }
+
+  /** Total living animals (used by tests and the HUD diagnostics). */
+  get population() {
+    return this.list.length;
+  }
+
+  /** Animals currently off the board, waiting to be recycled. */
+  get recycled() {
+    return this.eaten.length;
+  }
+
+  /** How many animals of one species are waiting in the recycle bin (diagnostics / tests). */
+  recycledKind(kind: PreyKind) {
+    return this.eaten.filter((p) => p.kind === kind).length;
   }
 
   /** Returns prey inside the strike reach of the snout (3D distance) */
