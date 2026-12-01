@@ -144,6 +144,8 @@ export class SnakeSim {
 
   tipX = 0; tipY = 0; tipZ = 0; // snout tip in world space
   speedFactor = 1;
+  /** global player speed preference; sprint remains an additional stamina-limited boost */
+  speedMultiplier = 1;
   grade = 0;
 
   constructor(private world: World, x = 0, z = 0, heading = 0) {
@@ -182,7 +184,7 @@ export class SnakeSim {
   }
 
   get maxSpeed() {
-    return 2.7 * Math.pow(this.k, 0.25);
+    return 2.7 * Math.pow(this.k, 0.25) * this.speedMultiplier;
   }
 
   update(dt: number, input: SnakeInput) {
