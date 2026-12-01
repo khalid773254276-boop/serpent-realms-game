@@ -22,12 +22,14 @@ export interface LoadingState {
 }
 
 export type QualityTier = "auto" | "low" | "medium" | "high";
-export type CameraMode = "follow" | "orbit" | "cinematic";
+export type CameraMode = "steady" | "orbit" | "cinematic";
 
 export interface Settings {
   quality: QualityTier;
   /** look sensitivity multiplier, 0.3 .. 2.5 */
   sensitivity: number;
+  /** user-selected movement speed multiplier, 0.5×..2.5× */
+  speedMultiplier: number;
   invertY: boolean;
   /** 0..1 master volume for the procedural ambience */
   volume: number;
@@ -41,6 +43,7 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   quality: "auto",
   sensitivity: 1,
+  speedMultiplier: 1,
   invertY: false,
   volume: 0.7,
   mute: false,
@@ -203,8 +206,10 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
   const s = { ...DEFAULT_SETTINGS, ...(input ?? {}) } as Settings;
   const q = ["auto", "low", "medium", "high"] as const;
   if (!q.includes(s.quality)) s.quality = "auto";
-  if (!["follow", "orbit", "cinematic"].includes(s.cameraMode)) s.cameraMode = "follow";
+  if ((s.cameraMode as string) === "follow") s.cameraMode = "steady";
+  if (!["steady", "orbit", "cinematic"].includes(s.cameraMode)) s.cameraMode = "steady";
   s.sensitivity = clampRange(s.sensitivity, 0.3, 2.5, 1);
+  s.speedMultiplier = clampRange(s.speedMultiplier, 0.5, 2.5, 1);
   s.volume = clampRange(s.volume, 0, 1, 0.7);
   s.invertY = !!s.invertY;
   s.mute = !!s.mute;
