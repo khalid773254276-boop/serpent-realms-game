@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   invertY: false,
   volume: 0.7,
   mute: false,
-  cameraMode: "follow",
+  cameraMode: "steady",
   showFps: false,
   invertStick: false,
 };
