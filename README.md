@@ -179,7 +179,7 @@ android/app/src/main/AndroidManifest.xml  orientation, icon, roundIcon, hardware
 ```
 
 ```bash
-npm run android:sync   # build + cap sync + verify the packaged bundle
+npm run android:sync   # build, cap sync, then verify the packaged bundle (in that order)
 npm run android:apk    # ...then ./gradlew assembleDebug
 npm run android:test   # APK-bundle integrity + rotation regression (Chromium)
 ```
