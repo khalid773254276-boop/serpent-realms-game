@@ -10,7 +10,7 @@
     "icons": "bash scripts/generate-icons.sh",
     "icons:verify": "node scripts/verify-icons.mjs",
     "build:verify": "node scripts/verify-build.mjs",
-    "android:sync": "npm run build && npx cap sync android && node scripts/verify-build.mjs --apk",
+    "android:sync": "node scripts/android-sync.mjs",
     "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
     "android:test": "node tests/e2e/shot.mjs tests/e2e/capacitor.mjs"
   },
