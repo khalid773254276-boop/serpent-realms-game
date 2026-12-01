@@ -91,7 +91,7 @@ export class FoodManager {
     return null;
   }
 
-  update(dt:number, px:number, pz:number, viewDist:number, active:boolean) {
+  update(dt:number, px:number, pz:number, viewDist:number) {
     for(const item of this.items){
       if(item.respawn>0){
         item.respawn=Math.max(0,item.respawn-dt);
