@@ -114,6 +114,47 @@ pixel ratio at runtime based on a rolling average of frame times. That the *mech
 unit-tested is verifiable; that it achieves 60 FPS on any specific device is **not** — it has never
 been run on real hardware.
 
+
+## Icons and install metadata
+
+All icons come from **one approved master image**, kept verbatim at
+`assets/icon-source/serpent-realms-icon-master.png` (1254×1254). Nothing is redrawn or cropped:
+every output is a proportional downscale, and where a platform applies a shaped mask the artwork
+is inset on its own black surround instead of being cut.
+
+```bash
+npm run icons          # regenerate every asset from the master
+npm run icons:verify   # prove nothing is clipped by any platform mask
+```
+
+`npm run icons:verify` rasterises each icon in a real browser, applies the mask its consumer uses,
+and exits non-zero if a single artwork pixel falls outside the safe area. It currently reports
+**28 icons checked, 0 problems**.
+
+| family | files | mask model / inset |
+|---|---|---|
+| browser | `favicon.ico` (16/32/48), `favicon-16/32/48x*.png` | none, full bleed |
+| apple | `apple-touch-icon.png` (180) | rounded-rect, inset to 74 % |
+| PWA `any` | `icon-192.png`, `icon-512.png` | none, full bleed |
+| PWA `maskable` | `icon-maskable-192.png`, `icon-maskable-512.png` | 80 % circle, inset to 64 % |
+| Android legacy | `android/mipmap-*/ic_launcher.png` | square / rounded square, inset to 72 % |
+| Android round | `android/mipmap-*/ic_launcher_round.png` | full circle, inset to 60 % |
+| Android adaptive | `ic_launcher_foreground.png` (transparent) + `ic_launcher_background.png` (flat) | 66.7 % and 61.1 % circles, inset to 48 % |
+| Android themed | `ic_launcher_monochrome.png` | silhouette of the foreground |
+
+`index.html` declares the favicons, the apple-touch icon and `manifest.webmanifest`; the manifest
+declares the `any` and `maskable` PWA icons. Verified in a browser: every declared path returns 200
+and decodes at its stated dimensions, with zero network failures.
+
+**Android is not integrated.** This repository has no Android project (no Capacitor, no Gradle
+module), so the launcher icons and `public/android/ic_launcher.xml` are provided as ready-to-copy
+resources only. Nothing claims native Android icon wiring — see the caveat below.
+
+**Known limitation:** at 16×16 the illustration is only a green badge with a suggestion of gold —
+a detailed painting cannot stay legible at 16 px without a simplified variant, and redrawing one
+would violate the "use the exact approved artwork" requirement. The 32 px and larger icons read
+correctly. Browsers use the 32 px asset in tabs.
+
 ## Architecture (`src/game`)
 
 | file | role |
@@ -145,6 +186,9 @@ been run on real hardware.
   This is a known open performance issue; it has not been optimised yet and has never been profiled
   on real hardware.
 * No mouse-wheel/keyboard camera zoom: distance is adjustable by pinch on touch devices only.
+* **Android icon resources are not wired into a native project** — no Capacitor/Gradle module
+  exists here. `public/android/` ships the density buckets and an adaptive-icon XML ready to copy
+  in, and must not be read as native integration.
 
 ## Next priorities
 
