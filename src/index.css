@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body {
+  background: #0b130d;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  font-family: "Segoe UI", Roboto, system-ui, sans-serif;
+}
+canvas { touch-action: none; display: block; }
+.title-font { font-family: "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; font-weight: 700; }
+.btn-primary {
+  pointer-events: auto;
+  padding: 0.85rem 2.4rem;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 224, 140, 0.55);
+  background: linear-gradient(180deg, rgba(180, 120, 30, 0.9), rgba(110, 60, 10, 0.92));
+  color: #fff4d6;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transition: transform 0.12s, filter 0.12s;
+}
+.btn-primary:hover { filter: brightness(1.15); }
+.btn-primary:active { transform: scale(0.97); }
+@keyframes toastin { 0% { opacity: 0; transform: translate(-50%, 10px); } 12% { opacity: 1; transform: translate(-50%, 0); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -14px); } }
+.toast { animation: toastin 1.8s ease-out forwards; }
