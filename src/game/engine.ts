@@ -16,6 +16,7 @@ import { SnakeMesh } from "./snakeMesh";
 import { TerrainMesh } from "./terrainMesh";
 import { Forest } from "./forest";
 import { PreyManager, Prey } from "./prey";
+import { FoodManager } from "./food";
 import { CameraRig } from "./cameraRig";
 import { Ambience } from "./ambience";
 import { createSky, createEnvironment, SUN_DIR, FOG_COLOR } from "./sky";
@@ -71,6 +72,7 @@ export class GameEngine {
   terrain!: TerrainMesh;
   forest!: Forest;
   prey!: PreyManager;
+  food!: FoodManager;
   rig!: CameraRig;
   ambience!: Ambience;
   objectives = new Objectives();
@@ -187,6 +189,8 @@ export class GameEngine {
       if (!this.alive) return;
       this.prey = new PreyManager(this.world);
       this.scene.add(this.prey.group);
+      this.food = new FoodManager(this.world);
+      this.scene.add(this.food.group);
       this.ambience = new Ambience(this.settings.volume, this.settings.mute);
       this.rig = new CameraRig(this.camera, this.world, this.settings);
       this.rig.aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -386,6 +390,7 @@ export class GameEngine {
     this.objectives.reset();
     this.sim.reset(SPAWN.x, SPAWN.z, -0.9);
     this.prey.reset?.();
+    this.food?.reset();
     this.rig.yaw = Math.atan2(this.sim.fwdZ, this.sim.fwdX);
     this.rig.pitch = 0.34;
   }
@@ -647,7 +652,19 @@ export class GameEngine {
     let prey: Prey | null = null;
     if (s.strikeT >= 0.28 && s.strikeT < 0.68) prey = this.prey.hitTest(s.tipX, s.tipY, s.tipZ, 0.3 * s.k + 0.12);
     else if (s.speed > 0.2) prey = this.prey.hitTest(s.tipX, s.tipY, s.tipZ, 0.045);
-    if (!prey) return;
+    if (!prey) {
+      const food = this.food?.tryCollect(s.tipX, s.tipY, s.tipZ);
+      if (!food) return;
+      s.grow(food.grow, 0.18);
+      this.hunger = Math.min(100, this.hunger + food.hunger);
+      this.health = Math.min(100, this.health + food.health);
+      this.score += food.points;
+      const label = food.kind === "golden" ? "Golden fruit" : food.kind === "berry" ? "Forest berries" : "Wild apple";
+      this.message = `+${food.points}  ${label}`;
+      this.messageId++;
+      this.ambience.gulp();
+      return;
+    }
     prey.swallow(this.tmpV.set(s.tipX, s.tipY, s.tipZ));
     this.ambience.gulp();
     s.grow(prey.def.grow, prey.def.hitR * 3);
@@ -671,6 +688,7 @@ export class GameEngine {
     const px = s.cx[0], pz = s.cz[0];
     this.snakeMesh.update(s, dt);
     this.prey.update(this.store.getSnapshot().phase === "paused" ? 0 : dt, px, pz, s.speed, this.time, sensing || this.input.senseHeld, this.camera.position, 85 * this.quality.view);
+    this.food?.update(this.store.getSnapshot().phase === "playing" ? dt : 0, px, pz, 85 * this.quality.view);
     this.terrain.update(px, pz, this.time);
     this.forest.update(px, pz, this.time);
     this.ambience.update(dt, px, s.cy[0], pz, this.time);
@@ -757,6 +775,7 @@ export class GameEngine {
     this.kb?.dispose();
     this.ambience?.dispose?.();
     this.prey?.dispose?.();
+    this.food?.dispose?.();
     this.forest?.dispose?.();
     this.terrain?.dispose?.();
     this.snakeMesh?.dispose?.();
