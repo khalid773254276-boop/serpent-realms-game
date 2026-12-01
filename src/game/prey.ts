@@ -233,7 +233,9 @@ export class Prey {
       let diff = away - this.heading;
       diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       this.heading += clamp(diff, -7 * dt, 7 * dt) + Math.sin(time * 5 + this.hopPhase) * 0.8 * dt;
-      target = def.speed;
+      // Keep fleeing animals catchable: a modest advantage over the snake's current pace.
+      // Sprint remains useful, while each species retains its own speed ceiling.
+      target = Math.min(def.speed, Math.max(1.45, snakeSpeed * 1.12));
       if (d > notice * 1.8 && this.stateT < 0) { this.state = "graze"; this.stateT = 1.5 + Math.random() * 2; }
     } else if (this.state === "graze") {
       target = 0;
