@@ -150,6 +150,18 @@ test("eating grows the snake", () => {
   assert.ok(s7.length > L0 && s7.bulges.length === 1);
 });
 
+test("camera: yaw stays locked while stationary despite residual speed", () => {
+  const s = new SnakeSim(world, 0, 0, 0);
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.08, 600);
+  const rig = new CameraRig(cam, world);
+  rig.snap(s);
+  // Simulate residual movement speed after releasing the joystick.
+  s.speed = s.maxSpeed * 0.45;
+  const yaw0 = rig.yaw;
+  for (let i = 0; i < 180; i++) rig.update(1 / 60, s, 0, 0, 0, i / 60);
+  assert.equal(rig.yaw, yaw0);
+});
+
 test("camera: never below terrain, never inside a trunk, shrinks boom near obstacles", () => {
   const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.08, 600);
   const s8 = new SnakeSim(world, 0, 0, 0);
