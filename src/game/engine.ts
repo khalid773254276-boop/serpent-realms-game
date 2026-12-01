@@ -653,7 +653,7 @@ export class GameEngine {
     this.health = Math.min(100, this.health + 8);
     this.score += prey.def.points;
     this.eaten++;
-    const names = { mouse: "Field mouse", frog: "Tree frog", rabbit: "Wild rabbit" } as const;
+    const names: Record<string, string> = { mouse: "Field mouse", frog: "Tree frog", rabbit: "Wild rabbit", quail: "Quail", lizard: "Skink" };
     this.message = `+${prey.def.points}  ${names[prey.kind]} devoured`;
     this.messageId++;
     this.objectives.onEat(prey.kind, this.sim.length, this.timeAlive, this.health, this.score);

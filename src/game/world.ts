@@ -217,6 +217,11 @@ export class World {
     return this.treeCells[this.cellIndex(x, z)];
   }
 
+  /** true if any trunk is within `d` metres (habitat queries) */
+  treeNearish(x: number, z: number, d: number) {
+    return this.nearbyTrees(x, z, d).some((t) => Math.hypot(t.x - x, t.z - z) < t.r + d);
+  }
+
   private treeNear(x: number, z: number, d: number) {
     for (const t of this.treeCells[this.cellIndex(x, z)]) if (Math.hypot(t.x - x, t.z - z) < t.r + d) return true;
     return false;

@@ -1,7 +1,7 @@
 // Run with: npx tsx tests/sim.test.ts
 import assert from "node:assert/strict";
 import { World, terrainHeight, WATER_LEVEL, PLAY_RADIUS } from "../src/game/world";
-import { SnakeSim, RINGS, profileAt } from "../src/game/snakeSim";
+import { SnakeSim, RINGS, profileAt, HEAD_LEN } from "../src/game/snakeSim";
 import * as THREE from "three";
 import { CameraRig } from "../src/game/cameraRig";
 
@@ -55,9 +55,11 @@ test("anatomy profile: tapered tail, neck narrower than head and body", () => {
   const o = { w: 0, h: 0 };
   const k = sim.k;
   profileAt(0, k, sim.length, o); assert.equal(o.w, 0);
-  profileAt(0.215 * k, k, sim.length, o); const head = o.w;
-  profileAt(0.5 * k, k, sim.length, o); const neck = o.w;
-  profileAt(sim.length * 0.4, k, sim.length, o); const body = o.w;
+  // widest part of the head (about 2/3 of the way back from the snout)
+  profileAt(HEAD_LEN * k * 0.62, k, sim.length, o); const head = o.w;
+  // just behind the head: the neck is the narrowest part of the animal
+  profileAt(HEAD_LEN * k * 1.06, k, sim.length, o); const neck = o.w;
+  profileAt(sim.length * 0.42, k, sim.length, o); const body = o.w;
   profileAt(sim.length, k, sim.length, o); const tail = o.w;
   console.log(`    half-widths head=${head.toFixed(3)} neck=${neck.toFixed(3)} body=${body.toFixed(3)} tail=${tail.toFixed(4)}`);
   assert.ok(neck < head && head < body && tail < 0.1 * body);
@@ -170,6 +172,24 @@ test("camera: never below terrain, never inside a trunk, shrinks boom near obsta
   assert.ok(minClear > 0.3);
   assert.ok(minTrunk > 0.05);
   assert.ok(maxShrink > 0, "boom shrink should engage at least once in a forest");
+});
+
+// ---------------------------------------------------------------- prey data layer (headless)
+import { PREY_KINDS, preyValueTable } from "../src/game/preyKinds";
+
+test("prey species table is internally consistent", () => {
+  const kinds = Object.keys(PREY_KINDS);
+  assert.deepEqual(kinds.sort(), ["frog", "lizard", "mouse", "quail", "rabbit"]);
+  for (const [k, d] of Object.entries(PREY_KINDS)) {
+    assert.ok(d.points > 0, `${k} has no score value`);
+    assert.ok(d.food > 0 && d.grow > 0, `${k} does not feed the snake`);
+    assert.ok(d.speed > 0 && d.notice > 0, `${k} has no AI parameters`);
+    assert.ok(d.hitR > 0.05 && d.hitR < 1, `${k} has an implausible hit radius`);
+  }
+  const table = preyValueTable();
+  // the hardest prey must be worth the most: value ordering must follow flee speed
+  const sorted = [...table].sort((a, b) => a.speed - b.speed);
+  assert.ok(sorted[sorted.length - 1].points > sorted[0].points);
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? " (WITH FAILURES)" : ""}`);

@@ -4,16 +4,10 @@ import { World, PLAY_RADIUS, POND, WATER_LEVEL } from "./world";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { tileFbm, tileNoise, clamp } from "./noise";
 
-export type PreyKind = "mouse" | "frog" | "rabbit";
+import { PREY_KINDS as KINDS, type PreyKind, type KindDef } from "./preyKinds";
 
-interface KindDef {
-  hitR: number; grow: number; food: number; points: number; speed: number; flee: number; notice: number; hop: boolean; count: number;
-}
-const KINDS: Record<PreyKind, KindDef> = {
-  mouse: { hitR: 0.16, grow: 0.12, food: 22, points: 10, speed: 3.6, flee: 3.8, notice: 6, hop: false, count: 30 },
-  frog: { hitR: 0.14, grow: 0.1, food: 18, points: 15, speed: 2.6, flee: 3.2, notice: 3.2, hop: true, count: 14 },
-  rabbit: { hitR: 0.26, grow: 0.3, food: 48, points: 35, speed: 5.4, flee: 6.0, notice: 10, hop: true, count: 9 },
-};
+export type { PreyKind, KindDef } from "./preyKinds";
+export { PREY_KINDS as KINDS, preyValueTable } from "./preyKinds";
 
 function dataTexture(w: number, h: number, fn: (u: number, v: number) => [number, number, number]) {
   const d = new Uint8Array(w * h * 4);
@@ -120,6 +114,29 @@ function buildMesh(kind: PreyKind): THREE.Group {
       ell(g, s.frogMat, 0.016, 0.022, 0.05, sd * 0.055, 0.03, -0.02, 0, sd * 0.2, 0);
       ell(g, s.frogMat, 0.01, 0.01, 0.04, sd * 0.065, 0.012, 0.03);
     }
+  } else if (kind === "quail") {
+    // plump body, small head, short tail, folded wing suggestion
+    ell(g, s.rabbitMat, 0.075, 0.075, 0.11, 0, 0.11, 0);
+    ell(g, s.whiteMat, 0.05, 0.045, 0.06, 0, 0.1, -0.02);
+    ell(g, s.mouseMat, 0.042, 0.042, 0.042, 0, 0.185, 0.085);
+    const beak = new THREE.Mesh(s.cone, s.goldEye);
+    beak.scale.set(0.018, 0.045, 0.018); beak.rotation.x = Math.PI / 2; beak.position.set(0, 0.18, 0.13); g.add(beak);
+    for (const sd of [-1, 1]) {
+      ell(g, s.eyeMat, 0.011, 0.011, 0.011, sd * 0.028, 0.195, 0.1);
+      ell(g, s.mouseMat, 0.03, 0.06, 0.11, sd * 0.062, 0.115, -0.005, 0.1, 0, sd * 0.2);
+      ell(g, s.pinkMat, 0.006, 0.03, 0.006, sd * 0.012, 0.02, 0.02);
+    }
+    for (let i = 0; i < 3; i++) ell(g, s.mouseMat, 0.03, 0.006, 0.05, (i - 1) * 0.018, 0.16, -0.14 + i * 0.01, 0.5);
+  } else if (kind === "lizard") {
+    ell(g, s.frogMat, 0.035, 0.022, 0.075, 0, 0.026, 0);
+    ell(g, s.frogMat, 0.026, 0.02, 0.034, 0, 0.032, 0.082);
+    for (const sd of [-1, 1]) {
+      ell(g, s.goldEye, 0.009, 0.009, 0.009, sd * 0.019, 0.044, 0.09);
+      ell(g, s.frogMat, 0.03, 0.008, 0.02, sd * 0.045, 0.014, 0.03, 0, sd * 0.5, 0);
+      ell(g, s.frogMat, 0.034, 0.009, 0.022, sd * 0.05, 0.014, -0.03, 0, sd * 0.9, 0);
+    }
+    const tail = new THREE.Mesh(s.cone, s.frogMat);
+    tail.scale.set(0.014, 0.14, 0.014); tail.rotation.x = -Math.PI / 2; tail.position.set(0, 0.022, -0.14); g.add(tail);
   } else {
     ell(g, s.rabbitMat, 0.085, 0.08, 0.15, 0, 0.1, 0);
     ell(g, s.rabbitMat, 0.055, 0.052, 0.07, 0, 0.14, 0.15);
@@ -251,6 +268,16 @@ export class Prey {
     const g = world.groundHeight(this.x, this.z);
     let lift = 0;
     if (def.hop && this.speed > 0.1) lift = Math.max(0, Math.sin(this.hopPhase)) * (this.kind === "rabbit" ? 0.28 : 0.14);
+    // quail burst into a short low flight when fleeing, which makes them a genuinely different catch
+    if (def.flies && this.state === "flee" && this.speed > 0.5) {
+      this.hopPhase += dt * 9;
+      lift += Math.max(0, Math.sin(this.hopPhase)) * 0.85;
+    }
+    if (this.kind === "lizard" && this.speed < 0.05) {
+      // lizards flatten out and bask, making them harder to spot against the litter
+      this.hopPhase += dt * 0.6;
+      lift += Math.abs(Math.sin(this.hopPhase * 0.4)) * 0.004;
+    }
     this.y += (g + lift - this.y) * Math.min(1, dt * 25);
     this.mesh.position.set(this.x, this.y, this.z);
     this.mesh.rotation.y = -this.heading + Math.PI / 2;
@@ -281,7 +308,8 @@ export class PreyManager {
   }
 
   private spawn(kind: PreyKind, cx: number, cz: number, minD: number, maxD: number) {
-    for (let tries = 0; tries < 40; tries++) {
+    const def = KINDS[kind];
+    for (let tries = 0; tries < 60; tries++) {
       let x: number, z: number;
       if (kind === "frog") {
         const a = Math.random() * Math.PI * 2;
@@ -295,6 +323,9 @@ export class PreyManager {
       if (Math.hypot(x, z) > PLAY_RADIUS - 4) continue;
       const h = this.world.groundHeight(x, z);
       if (h < WATER_LEVEL + 0.2) continue;
+      // habitat preference: open-ground animals spawn in glades, cover animals among trunks
+      if (def.habitat === "open" && this.world.treeNearish(x, z, 2.2)) continue;
+      if (def.habitat === "cover" && !this.world.treeNearish(x, z, 9)) continue;
       const pr = new Prey(kind, x, z, this.world);
       this.list.push(pr);
       this.group.add(pr.mesh);
