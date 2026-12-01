@@ -77,6 +77,7 @@ export class GameEngine {
   ambience!: Ambience;
   objectives = new Objectives();
   sun!: THREE.DirectionalLight;
+  fillLight!: THREE.PointLight;
   sky!: THREE.Mesh;
   input: InputState = createInput();
   touch = { moveX: 0, moveY: 0, sprint: false, sense: false };
@@ -274,7 +275,7 @@ export class GameEngine {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.3;
+    renderer.toneMappingExposure = 1.65;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.canvas.addEventListener("webglcontextlost", this.onContextLost, false);
@@ -300,9 +301,11 @@ export class GameEngine {
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, this.baseFog);
     this.sky = createSky();
     this.scene.add(this.sky);
-    const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x6a7d38, 1.85);
+    const hemi = new THREE.HemisphereLight(0xdaf0ff, 0x82945a, 2.55);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xfff3dc, 3.1);
+    const ambientFill = new THREE.AmbientLight(0xffffff, 0.55);
+    this.scene.add(ambientFill);
+    const sun = new THREE.DirectionalLight(0xfff5df, 3.6);
     sun.castShadow = q.shadows;
     sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
     const e = q.shadowExtent;
@@ -313,6 +316,10 @@ export class GameEngine {
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun, sun.target);
     this.sun = sun;
+    // Soft player-following fill keeps the snake and nearby ground readable beneath dense canopy.
+    this.fillLight = new THREE.PointLight(0xd8edc5, 24, 18, 2);
+    this.fillLight.castShadow = false;
+    this.scene.add(this.fillLight);
     const lz = SUN_DIR.clone();
     const lx = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lz).normalize();
     const ly = new THREE.Vector3().crossVectors(lz, lx);
@@ -687,6 +694,7 @@ export class GameEngine {
     const s = this.sim;
     const px = s.cx[0], pz = s.cz[0];
     this.snakeMesh.update(s, dt);
+    if (this.fillLight) this.fillLight.position.set(px, s.cy[0] + 4.2, pz);
     this.prey.update(this.store.getSnapshot().phase === "paused" ? 0 : dt, px, pz, s.speed, this.time, sensing || this.input.senseHeld, this.camera.position, 85 * this.quality.view);
     this.food?.update(this.store.getSnapshot().phase === "playing" ? dt : 0, px, pz, 85 * this.quality.view);
     this.terrain.update(px, pz, this.time);
@@ -780,6 +788,7 @@ export class GameEngine {
     this.terrain?.dispose?.();
     this.snakeMesh?.dispose?.();
     this.rig?.dispose?.();
+    if (this.fillLight) this.scene.remove(this.fillLight);
     this.renderer?.dispose();
     this.scene.clear();
   }
