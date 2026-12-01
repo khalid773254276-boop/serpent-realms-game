@@ -12,7 +12,7 @@ import { SnakeSim } from "./snakeSim";
 import { clamp, lerp } from "./noise";
 import type { Settings } from "./state";
 
-export type CameraMode = "follow" | "orbit" | "cinematic";
+export type CameraMode = "steady" | "orbit" | "cinematic";
 
 export class CameraRig {
   yaw = 0;
@@ -85,14 +85,14 @@ export class CameraRig {
 
   updateTarget(sim: SnakeSim) {
     const i = Math.min(46, sim.s.length - 1);
-    const hx = sim.cx[0] * 0.62 + sim.cx[i] * 0.38;
-    const hy = sim.cy[0] * 0.62 + sim.cy[i] * 0.38;
-    const hz = sim.cz[0] * 0.62 + sim.cz[i] * 0.38;
-    this.target.set(hx, hy + 0.34 * sim.k, hz);
+    const hx = sim.cx[0];
+    const hy = sim.cy[0];
+    const hz = sim.cz[0];
+    this.target.set(hx, hy + 0.28 * sim.k, hz);
   }
 
   strikePunch() {
-    this.shake = Math.min(1, this.shake + 0.55);
+    if (this.mode === "cinematic") this.shake = Math.min(1, this.shake + 0.15);
   }
 
   /** Recenter control: swing the boom back behind the head. */
@@ -130,7 +130,7 @@ export class CameraRig {
     }
 
     const speedN = clamp(sim.speed / sim.maxSpeed, 0, 2);
-    if (this.mode === "follow" && this.lastLookInput > 1.25 && speedN > 0.12) {
+    if (this.mode === "steady" && this.lastLookInput > 1.25 && speedN > 0.12) {
       const heading = Math.atan2(sim.fwdZ, sim.fwdX);
       let d = heading - this.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -143,7 +143,7 @@ export class CameraRig {
       // slow vertical breathing keeps the shot alive
       this.pitch = 0.3 + Math.sin(this.cineT * 0.24) * 0.08;
     }
-    if (this.lastLookInput > 1.6 && this.mode !== "cinematic") {
+    if (this.lastLookInput > 1.6 && this.mode === "orbit") {
       const slope = clamp(sim.grade, -0.8, 0.8);
       const wantPitch = 0.38 + slope * 0.32 + (speedN < 0.1 ? 0.05 : 0);
       // dynamic headroom: when the snake is long the camera lifts a little
@@ -151,10 +151,10 @@ export class CameraRig {
       this.pitch += (wantPitchAdj - this.pitch) * (1 - Math.exp(-0.9 * dt));
     }
 
-    const wantDist = this.baseDist(sim) * (1 + 0.13 * clamp(speedN - 0.8, 0, 1));
+    const wantDist = this.baseDist(sim) * (this.mode === "cinematic" ? 1 + 0.13 * clamp(speedN - 0.8, 0, 1) : 1);
     this.dist += (wantDist - this.dist) * (1 - Math.exp(-2.4 * dt));
 
-    const wantFov = 60 + clamp(speedN - 0.8, 0, 1.2) * 9 + (sim.strikeT >= 0 && sim.strikeT < 0.6 ? 5 : 0);
+    const wantFov = this.mode === "cinematic" ? 60 + clamp(speedN - 0.8, 0, 1.2) * 9 : 60;
     this.fov += (wantFov - this.fov) * (1 - Math.exp(-5 * dt));
     this.shake *= Math.exp(-6 * dt);
 
@@ -199,8 +199,9 @@ export class CameraRig {
     }
     this.look.lerp(t, instant ? 1 : 1 - Math.exp(-13 * dt));
 
-    const bob = Math.sin(time * 6.2) * 0.012 * clamp(speedN, 0, 1.4);
-    const sh = this.shake * 0.05 + (speedN > 1.25 ? 0.004 : 0);
+    const stable = this.mode !== "cinematic";
+    const bob = stable ? 0 : Math.sin(time * 6.2) * 0.012 * clamp(speedN, 0, 1.4);
+    const sh = stable ? 0 : this.shake * 0.05 + (speedN > 1.25 ? 0.004 : 0);
     this.camera.position.set(
       this.pos.x + (Math.random() - 0.5) * sh,
       this.pos.y + bob + (Math.random() - 0.5) * sh,
