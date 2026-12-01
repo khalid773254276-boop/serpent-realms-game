@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SERPENT REALMS adaptive icon (Android 8.0+).
+
+  Two-layer adaptive icon: a flat black background plus a transparent foreground that carries the
+  complete gold badge and wordmark inside the 66.7% safe zone. Artwork appears in the foreground
+  only, so nothing is drawn twice at two scales.
+
+  The monochrome layer is declared for Android 13+ themed icons: launchers that support it tint the
+  alpha silhouette. `public/android/mipmap-*/ic_launcher_monochrome.png` is the alpha-only source.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
