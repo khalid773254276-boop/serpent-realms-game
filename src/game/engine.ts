@@ -177,6 +177,7 @@ export class GameEngine {
       await nextFrame();
       if (!this.alive) return;
       this.sim = new SnakeSim(this.world, SPAWN.x, SPAWN.z, -0.9);
+      this.sim.speedMultiplier = this.settings.speedMultiplier;
       this.snakeMesh = new SnakeMesh({ tex: q.snakeTex, aniso: q.aniso, radial: q.snakeRadial, rich: q.richMaterials });
       this.scene.add(this.snakeMesh.group);
       this.snakeMesh.update(this.sim, 0.016);
@@ -434,6 +435,7 @@ export class GameEngine {
     this.settings = normalizeSettings(settings);
     this.ambience?.setVolume(this.settings.volume, this.settings.mute);
     this.rig?.applySettings(this.settings);
+    if (this.sim) this.sim.speedMultiplier = this.settings.speedMultiplier;
     const device = detectDevice();
     const tier = resolveTier(this.settings, device);
     if (tier !== this.quality.tier && this.initialised) {
