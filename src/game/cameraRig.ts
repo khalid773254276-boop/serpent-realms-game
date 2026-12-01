@@ -84,7 +84,6 @@ export class CameraRig {
   }
 
   updateTarget(sim: SnakeSim) {
-    const i = Math.min(46, sim.s.length - 1);
     const hx = sim.cx[0];
     const hy = sim.cy[0];
     const hz = sim.cz[0];
@@ -130,13 +129,6 @@ export class CameraRig {
     }
 
     const speedN = clamp(sim.speed / sim.maxSpeed, 0, 2);
-    if (this.mode === "steady" && this.lastLookInput > 1.25 && speedN > 0.12) {
-      const heading = Math.atan2(sim.fwdZ, sim.fwdX);
-      let d = heading - this.yaw;
-      d = Math.atan2(Math.sin(d), Math.cos(d));
-      const rate = (0.85 + 1.5 * clamp(moveForward, 0, 1)) * clamp(speedN, 0.3, 1.25);
-      this.yaw += d * (1 - Math.exp(-rate * dt));
-    }
     if (this.mode === "cinematic") {
       this.cineT += dt;
       this.yaw += dt * 0.12;
