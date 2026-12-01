@@ -4,8 +4,8 @@ export default {
   async run(page) {
     await waitMenu(page);
     const out = await page.evaluate(() => {
-      const e = window.__serpent; const r = {}; const S = (n = 1) => { for (let i = 0; i < n; i++) e.step(1 / 60, 1 / 60, false); };
-      e.startGame(); S(60);
+      const e = window.__serpent; const store = window.__serpentStore; const r = {}; const S = (n = 1) => { for (let i = 0; i < n; i++) e.step(1 / 60, 1 / 60, false); };
+      e.startGame(); S(4);
       // --- eating: freeze one mouse right in front of the snout, then strike
       const mouse = e.prey.list.find((p) => p.kind === "mouse");
       mouse.def = { ...mouse.def, speed: 0, notice: 0 };
@@ -16,11 +16,11 @@ export default {
       // --- strike with nothing in reach must not eat
       S(80); const eaten0 = e.eaten; e.input.strikePressed = true; S(45); r.missEats = e.eaten - eaten0;
       // --- pause freezes the simulation
-      e.input.moveY = 1; S(30); const x1 = s.hx; e.input.pausePressed = true; S(1); const ph = e.phase; S(60); r.pause = { phase: ph, moved: +Math.abs(s.hx - x1).toFixed(3) };
-      e.input.pausePressed = true; S(1); r.resumed = e.phase; e.input.moveY = 0;
+      e.input.moveY = 1; S(30); const x1 = s.hx; e.input.pausePressed = true; S(1); const ph = store.getSnapshot().phase; S(60); r.pause = { phase: ph, moved: +Math.abs(s.hx - x1).toFixed(3) };
+      e.input.pausePressed = true; S(1); r.resumed = store.getSnapshot().phase; e.input.moveY = 0;
       // --- starvation -> death -> restart
-      e.hunger = 0; S(60 * 30); r.deadPhase = e.phase; r.healthAtDeath = +e.health.toFixed(1);
-      e.restart(); r.restart = { phase: e.phase, hunger: e.hunger, health: e.health, length: s.length };
+      e.hunger = 0; S(60 * 30); r.deadPhase = store.getSnapshot().phase; r.healthAtDeath = +e.health.toFixed(1);
+      e.restart(); r.restart = { phase: store.getSnapshot().phase, hunger: e.hunger, health: e.health, length: s.length };
       // --- water slows the snake
       const pond = { x: 38, z: -34 };
       s.reset(pond.x, pond.z, 0); e.input.moveY = 0; S(10); r.waterAtPond = s.inWater;

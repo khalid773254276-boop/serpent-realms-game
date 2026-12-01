@@ -15,7 +15,7 @@ const port = server.address().port;
 
 const scenarioFile = process.argv[2];
 const scenario = (await import(path.resolve(scenarioFile))).default;
-const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--enable-webgl"] });
+const browser = await chromium.launch({ ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}), args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--enable-webgl"] });
 const ctx = await browser.newContext({ viewport: scenario.viewport ?? { width: 1280, height: 720 }, hasTouch: !!scenario.touch, isMobile: !!scenario.touch, userAgent: scenario.ua });
 const page = await ctx.newPage();
 const logs = [];

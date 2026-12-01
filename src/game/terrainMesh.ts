@@ -1,7 +1,7 @@
 // Chunked terrain with two LODs (0.5 m near / 2 m far), skirts to hide LOD cracks, and a blended
 // PBR ground material (leaf-litter / dirt splat, macro-tiling break, vertex-tinted moss).
 import * as THREE from "three";
-import { CHUNK, CHUNKS, HALF, WATER_LEVEL, terrainHeight, World } from "./world";
+import { CHUNK, CHUNKS, HALF, WATER_LEVEL, World } from "./world";
 import { fbm, smoothstep, clamp } from "./noise";
 import { makeGroundTextures, makeWaterNormal } from "./textures";
 
@@ -10,7 +10,8 @@ const LOD1_SEGS = 16;
 const SKIRT = 1.6;
 const UV_SCALE = 1 / 3.2;
 
-function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: boolean) {
+function buildChunkGeometry(hf: (x: number, z: number) => number, cx: number, cz: number, segs: number, fineNormals: boolean) {
+  const th = hf;
   const x0 = -HALF + cx * CHUNK;
   const z0 = -HALF + cz * CHUNK;
   const step = CHUNK / segs;
@@ -20,7 +21,7 @@ function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: b
   let grid: Float32Array | null = null;
   if (fineNormals) {
     grid = new Float32Array(pad * pad);
-    for (let j = 0; j < pad; j++) for (let i = 0; i < pad; i++) grid[j * pad + i] = terrainHeight(x0 + (i - 1) * step, z0 + (j - 1) * step);
+    for (let j = 0; j < pad; j++) for (let i = 0; i < pad; i++) grid[j * pad + i] = th(x0 + (i - 1) * step, z0 + (j - 1) * step);
   }
   const skirtCount = segs * 4;
   const vcount = n * n + (skirtCount + 4);
@@ -44,10 +45,10 @@ function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: b
         const l = Math.hypot(dx, 1, dz);
         nx = -dx / l; ny = 1 / l; nz = -dz / l;
       } else {
-        h = terrainHeight(wx, wz);
+        h = th(wx, wz);
         const e = 0.5;
-        const dx = (terrainHeight(wx + e, wz) - terrainHeight(wx - e, wz)) / (2 * e);
-        const dz = (terrainHeight(wx, wz + e) - terrainHeight(wx, wz - e)) / (2 * e);
+        const dx = (th(wx + e, wz) - th(wx - e, wz)) / (2 * e);
+        const dz = (th(wx, wz + e) - th(wx, wz - e)) / (2 * e);
         const l = Math.hypot(dx, 1, dz);
         nx = -dx / l; ny = 1 / l; nz = -dz / l;
       }
@@ -118,7 +119,8 @@ export class TerrainMesh {
   private waterNormal: THREE.DataTexture;
   material: THREE.MeshStandardMaterial;
 
-  constructor(_world: World, q: { tex: number; aniso: number }) {
+  constructor(world: World, q: { tex: number; aniso: number }) {
+    const hf = (x: number, z: number) => world.terrainAt(x, z);
     const tex = makeGroundTextures(q, q.tex);
     const mat = new THREE.MeshStandardMaterial({
       map: tex.map,
@@ -150,8 +152,8 @@ export class TerrainMesh {
 
     for (let cz = 0; cz < CHUNKS; cz++) {
       for (let cx = 0; cx < CHUNKS; cx++) {
-        const lod0 = buildChunkGeometry(cx, cz, LOD0_SEGS, true);
-        const lod1 = buildChunkGeometry(cx, cz, LOD1_SEGS, false);
+        const lod0 = buildChunkGeometry(hf, cx, cz, LOD0_SEGS, true);
+        const lod1 = buildChunkGeometry(hf, cx, cz, LOD1_SEGS, false);
         const mesh = new THREE.Mesh(lod1, mat);
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
@@ -190,5 +192,20 @@ export class TerrainMesh {
       c.mesh.visible = d < 170;
     }
     this.waterNormal.offset.set(t * 0.012, t * 0.007);
+  }
+
+  dispose() {
+    for (const c of this.chunks) {
+      c.lod0.dispose();
+      c.lod1.dispose();
+    }
+    this.chunks.length = 0;
+    (this.material.map as THREE.Texture | null)?.dispose();
+    (this.material.normalMap as THREE.Texture | null)?.dispose();
+    this.material.dispose();
+    this.waterNormal.dispose();
+    (this.water.material as THREE.Material).dispose();
+    this.water.geometry.dispose();
+    this.group.clear();
   }
 }

@@ -24,12 +24,11 @@ export interface SnakeInput {
 
 export interface Bulge { s: number; amp: number; life: number }
 
-const HEAD_TABLE: [number, number][] = [
-  [0.0, 0.0], [0.006, 0.026], [0.03, 0.048], [0.09, 0.066], [0.16, 0.082],
-  [0.215, 0.088], [0.27, 0.078], [0.34, 0.062], [0.5, 0.058],
-];
+/** Head length as a fraction of the length scale k (real snakes: ~8-10% of body length). */
+export const HEAD_LEN = 0.26;
+/** Neck half-width in k units (narrower than the head, as in every real snake). */
+const NECK_W = 0.0615;
 const BODY_R0 = 0.135; // max body half-width in k-units
-const NECK_W = 0.07;
 
 function catmull(p0: number, p1: number, p2: number, p3: number, t: number) {
   const t2 = t * t;
@@ -37,33 +36,49 @@ function catmull(p0: number, p1: number, p2: number, p3: number, t: number) {
   return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
 }
 
-function headWidthQ(q: number): number {
+// Head profile as [normalised head position, half width] — snout tip, eye line, jaw hinge.
+const HEAD_TABLE: [number, number][] = [
+  [0.0, 0.0],
+  [0.035, 0.017],
+  [0.11, 0.033],
+  [0.21, 0.049],
+  [0.33, 0.061],
+  [0.46, 0.069],
+  [0.6, 0.0705],
+  [0.76, 0.0625],
+  [0.89, 0.057],
+  [1.0, 0.0545],
+];
+
+function headWidthQ(hq: number): number {
   const n = HEAD_TABLE.length;
-  if (q <= 0) return 0;
-  if (q >= HEAD_TABLE[n - 1][0]) return HEAD_TABLE[n - 1][1] * 1.14;
+  if (hq <= 0) return 0;
+  if (hq >= 1) return HEAD_TABLE[n - 1][1];
   let i = 0;
-  while (i < n - 2 && q > HEAD_TABLE[i + 1][0]) i++;
+  while (i < n - 2 && hq > HEAD_TABLE[i + 1][0]) i++;
   const [qa, wa] = HEAD_TABLE[i];
   const [qb, wb] = HEAD_TABLE[i + 1];
   const w0 = HEAD_TABLE[Math.max(0, i - 1)][1];
   const w3 = HEAD_TABLE[Math.min(n - 1, i + 2)][1];
-  const t = (q - qa) / (qb - qa);
-  return Math.max(0, catmull(w0, wa, wb, w3, t)) * 1.14;
+  const t = (hq - qa) / (qb - qa);
+  return Math.max(0, catmull(w0, wa, wb, w3, t));
 }
 
 /** Half width / half height of the cross-section at arc-length s (metres) for a snake of length L */
 export function profileAt(s: number, k: number, L: number, out: { w: number; h: number }) {
   const q = s / k;
+  const headEnd = HEAD_LEN * k;
   let w: number;
-  if (q < 0.5) {
-    w = headWidthQ(q);
+  if (s < headEnd) {
+    w = headWidthQ(s / headEnd);
   } else {
-    const u = clamp((s - 0.5 * k) / Math.max(0.01, L - 0.5 * k), 0, 1);
-    w = lerp(NECK_W, BODY_R0, smoothstep(0, 0.35, u));
-    // slight "mid-body" fullness then long tail taper
-    w *= 1 - Math.pow(smoothstep(0.52, 1.0, u), 1.35) * 0.965;
+    const u = clamp((s - headEnd) / Math.max(0.01, L - headEnd), 0, 1);
+    // narrow neck, then the body swells before the long tail taper
+    w = lerp(NECK_W, BODY_R0, smoothstep(0.16, 0.52, u));
+    w *= 1 - Math.pow(smoothstep(0.5, 1.0, u), 1.35) * 0.965;
   }
-  const hr = lerp(0.62, 0.96, smoothstep(0.12, 0.7, q));
+  // a snake's head is flattened top-to-bottom; the body is nearly round
+  const hr = lerp(0.68, 0.97, smoothstep(0.05, 0.55, q));
   out.w = w * k;
   out.h = w * k * hr;
 }

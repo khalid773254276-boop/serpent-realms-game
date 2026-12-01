@@ -359,7 +359,7 @@ export class Forest {
     const mushMat = new THREE.MeshStandardMaterial({ roughness: 0.55, vertexColors: true, color: 0xd9b48a });
 
     // ---- trees: full-detail near LOD and a cheap far LOD (complementary distance ranges)
-    const NEAR = 62 * this.view;
+    const NEAR = 42 * this.view;
     for (let v = 0; v < 3; v++) {
       const list = world.trees.filter((t) => t.variant === v);
       const place = (t: (typeof list)[0], d: THREE.Object3D) => d.position.set(t.x, t.y, t.z);
@@ -371,29 +371,29 @@ export class Forest {
       this.scatter(list, near.leaves, leafMats[v], place, orient, NEAR, 45, true, tint);
       const far = buildTree(v, 1);
       this.minRangeNext = NEAR;
-      this.scatter(list, far.wood, barkMat, place, orient, 118, 0, false);
-      this.scatter(list, far.leaves, leafMats[v], place, orient, 118, 0, false, tint);
+      this.scatter(list, far.wood, barkMat, place, orient, 96, 0, false);
+      this.scatter(list, far.leaves, leafMats[v], place, orient, 96, 0, false, tint);
       this.minRangeNext = 0;
     }
     // ---- understory
     for (let v = 0; v < 2; v++) {
       const bush = buildBush(v);
-      this.scatter(world.bushes.filter((p) => p.variant === v), bush, bushMats[v], (p, d) => d.position.set(p.x, p.y - 0.05, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 110, 40, true, (c, i) => c.setHSL(0.27 + ((i * 29) % 13) * 0.004, 0.5, 0.45 + ((i * 17) % 9) * 0.015));
+      this.scatter(world.bushes.filter((p) => p.variant === v), bush, bushMats[v], (p, d) => d.position.set(p.x, p.y - 0.05, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 76, 28, true, (c, i) => c.setHSL(0.27 + ((i * 29) % 13) * 0.004, 0.5, 0.45 + ((i * 17) % 9) * 0.015));
       const fern = buildFernCards();
-      if (v === 0) this.scatter(world.ferns, fern, fernMats[0], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 75, 0, false, (c, i) => c.setHSL(0.28 + ((i * 29) % 13) * 0.004, 0.5, 0.5 + ((i * 17) % 9) * 0.015));
+      if (v === 0) this.scatter(world.ferns, fern, fernMats[0], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 52, 0, false, (c, i) => c.setHSL(0.28 + ((i * 29) % 13) * 0.004, 0.5, 0.5 + ((i * 17) % 9) * 0.015));
     }
     const grassGeo = buildCrossedCards(0.7, 0.42, 3);
     for (let v = 0; v < 1; v++) {
-      this.scatter(world.grass, grassGeo, grassMats[v], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.set(p.s, p.s * (0.8 + (p.rot % 1) * 0.5), p.s); }, 48, 0, false, (c, i) => c.setHSL(0.24 + ((i * 31) % 17) * 0.004, 0.55, 0.55 + ((i * 13) % 7) * 0.03));
+      this.scatter(world.grass, grassGeo, grassMats[v], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.set(p.s, p.s * (0.8 + (p.rot % 1) * 0.5), p.s); }, 34, 0, false, (c, i) => c.setHSL(0.24 + ((i * 31) % 17) * 0.004, 0.55, 0.55 + ((i * 13) % 7) * 0.03));
     }
-    this.scatter(world.flowers, buildCrossedCards(0.5, 0.5, 2), flowerMat, (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 55, 0, false, (c) => c.setRGB(1.1, 1.1, 1.1));
+    this.scatter(world.flowers, buildCrossedCards(0.5, 0.5, 2), flowerMat, (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 40, 0, false, (c) => c.setRGB(1.1, 1.1, 1.1));
     for (let v = 0; v < 1; v++) {
-      this.scatter(world.mushrooms, buildMushroom(v), mushMat, (p, d) => d.position.set(p.x, p.y - 0.01, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s * 1.4); }, 45, 0, true);
+      this.scatter(world.mushrooms, buildMushroom(v), mushMat, (p, d) => d.position.set(p.x, p.y - 0.01, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s * 1.4); }, 30, 0, true);
     }
     // ---- boulders & logs (match collision shapes exactly)
     const rockGeo = buildRock();
     const rocksAsPlants = world.rocks.map((r) => ({ ...r, s: 1, variant: 0 })) as unknown as (Plant & typeof world.rocks[0])[];
-    this.scatter(rocksAsPlants, rockGeo, rockMat, (r, d) => d.position.set(r.x, r.y, r.z), (r, d) => { d.rotation.y = -r.rot; d.scale.set(r.rx, r.h, r.rz); }, 130, 60, true);
+    this.scatter(rocksAsPlants, rockGeo, rockMat, (r, d) => d.position.set(r.x, r.y, r.z), (r, d) => { d.rotation.y = -r.rot; d.scale.set(r.rx, r.h, r.rz); }, 100, 44, true);
     const logGeo = buildLog();
     const logs = world.logs.map((l) => ({ ...l, s: 1, variant: 0, y: l.cy })) as unknown as (Plant & typeof world.logs[0])[];
     const up = V(0, 1, 0);
@@ -401,7 +401,7 @@ export class Forest {
       const dir = V(l.ax * Math.cos(l.tilt), Math.sin(l.tilt), l.az * Math.cos(l.tilt)).normalize();
       d.quaternion.setFromUnitVectors(up, dir);
       d.scale.set(l.r, Math.hypot(l.half * 2, l.y1 - l.y0), l.r);
-    }, 110, 50, true);
+    }, 84, 36, true);
   }
 
   private scatter<T extends { x: number; z: number }>(
@@ -465,5 +465,20 @@ export class Forest {
     for (const e of this.entries) if (e.mesh.visible) n++;
     return n;
   }
-}
 
+  dispose() {
+    for (const e of this.entries) {
+      // geometries are shared per species, materials per species: dispose the unique set once
+      e.mesh.geometry.dispose();
+      const mats = Array.isArray(e.mesh.material) ? e.mesh.material : [e.mesh.material];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        std.map?.dispose();
+        std.normalMap?.dispose();
+        m.dispose();
+      }
+    }
+    this.entries.length = 0;
+    this.group.clear();
+  }
+}

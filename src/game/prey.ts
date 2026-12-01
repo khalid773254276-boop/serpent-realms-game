@@ -334,6 +334,34 @@ export class PreyManager {
     }
   }
 
+  /** Re-seed the population for a fresh hunt (position + behaviour only, meshes are reused). */
+  reset() {
+    this.respawnQueue.length = 0;
+    for (const p of this.list) {
+      p.state = "graze";
+      p.stateT = 1 + Math.random() * 3;
+      p.speed = 0;
+      p.alive = true;
+      p.mesh.scale.setScalar(1);
+      p.mesh.visible = true;
+    }
+  }
+
+  dispose() {
+    for (const p of this.list) {
+      p.mesh.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) mat.dispose();
+        }
+      });
+    }
+    this.list.length = 0;
+    this.group.clear();
+  }
+
   /** Returns prey inside the strike reach of the snout (3D distance) */
   hitTest(tx: number, ty: number, tz: number, reach: number): Prey | null {
     let best: Prey | null = null;

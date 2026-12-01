@@ -1,6 +1,11 @@
 import fs from "node:fs";
 export async function waitMenu(page) {
-  await page.waitForFunction(() => window.__serpent && window.__serpent.phase === "menu", null, { timeout: 200000 });
+  // The engine phase now lives in a single authoritative store (see src/game/state.ts).
+  await page.waitForFunction(
+    () => window.__serpentStore && window.__serpentStore.getSnapshot().ready && window.__serpentStore.getSnapshot().phase === "menu",
+    null,
+    { timeout: 200000 }
+  );
 }
 /** Render N steps then grab the WebGL canvas in the same task (no preserveDrawingBuffer needed) */
 export async function canvasShot(page, name, steps = 1, dt = 0.033, setup = "") {
