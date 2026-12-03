@@ -57,6 +57,60 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Install image tooling
+        run: python3 -m pip install --user pillow
+
+      - name: Install SERPENT REALMS launcher icon
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import xml.etree.ElementTree as ET
+
+          source = Image.open("assets/serpent-realms-icon.jpg").convert("RGBA")
+          res = Path("android/app/src/main/res")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, size in sizes.items():
+              target = res / folder
+              target.mkdir(parents=True, exist_ok=True)
+              icon = source.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(target / "ic_launcher.png")
+              icon.save(target / "ic_launcher_round.png")
+
+          # Adaptive icon foreground: keep the complete artwork inside Android's safe zone.
+          drawable = res / "drawable"
+          drawable.mkdir(parents=True, exist_ok=True)
+          canvas = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+          artwork = source.resize((320, 320), Image.Resampling.LANCZOS)
+          canvas.alpha_composite(artwork, ((432-320)//2, (432-320)//2))
+          canvas.save(drawable / "ic_launcher_foreground.png")
+
+          values = res / "values"
+          values.mkdir(parents=True, exist_ok=True)
+          (values / "ic_launcher_background.xml").write_text(
+              '<?xml version="1.0" encoding="utf-8"?>\\n'
+              '<resources><color name="ic_launcher_background">#10251B</color></resources>\\n',
+              encoding="utf-8"
+          )
+          adaptive = res / "mipmap-anydpi-v26"
+          adaptive.mkdir(parents=True, exist_ok=True)
+          xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+          </adaptive-icon>
+          '''
+          (adaptive / "ic_launcher.xml").write_text(xml, encoding="utf-8")
+          (adaptive / "ic_launcher_round.xml").write_text(xml, encoding="utf-8")
+          print("Installed SERPENT REALMS launcher icons for all Android densities and adaptive launchers.")
+          PY
+
       - name: Enable automatic portrait and landscape rotation
         run: |
           python3 - <<'PY'
