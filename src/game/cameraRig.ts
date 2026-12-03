@@ -30,9 +30,9 @@ export class CameraRig {
     // aim between head and the first third of the body so the whole front half is framed
     const i = Math.min(40, sim.s.length - 1);
     const hx = sim.cx[0] * 0.65 + sim.cx[i] * 0.35;
-    const hy = sim.cy[0] * 0.65 + sim.cy[i] * 0.35;
     const hz = sim.cz[0] * 0.65 + sim.cz[i] * 0.35;
-    this.target.set(hx, hy + 0.35 * sim.k, hz);
+    const stableGround = this.world.groundHeight(hx, hz);
+    this.target.set(hx, stableGround + sim.h[0] * 0.86 + sim.lift + 0.35 * sim.k, hz);
   }
 
   strikePunch() { /* camera remains stable during strikes */ }
