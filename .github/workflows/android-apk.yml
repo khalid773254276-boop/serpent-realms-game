@@ -64,7 +64,7 @@ jobs:
           import re
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           source = manifest.read_text()
-          activity = re.search(r"<activity\\b[^>]*>", source)
+          activity = re.search(r"<activity\b[^>]*>", source)
           if not activity:
               raise SystemExit("Main Android activity tag not found")
           tag = activity.group(0)
