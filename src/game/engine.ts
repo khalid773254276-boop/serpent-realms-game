@@ -118,21 +118,23 @@ export class GameEngine {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.38;
+    renderer.toneMappingExposure = 1.52;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.hooks.onError("Graphics context lost. Please reload."); });
 
     this.scene.background = FOG_COLOR.clone();
-    this.baseFog = q.mobile ? 0.0105 : 0.0085;
+    this.baseFog = q.mobile ? 0.0072 : 0.0062;
     this.scene.fog = new THREE.FogExp2(FOG_COLOR, this.baseFog);
     this.sky = createSky();
     this.scene.add(this.sky);
     this.scene.environment = createEnvironment(renderer);
     this.scene.environmentIntensity = 1.1;
 
-    const hemi = new THREE.HemisphereLight(0xd9edff, 0x82945b, 1.75);
+    const hemi = new THREE.HemisphereLight(0xd9edff, 0x82945b, 2.05);
     this.scene.add(hemi);
+    // Low-cost ambient fill keeps the snake readable under dense canopy shadows.
+    this.scene.add(new THREE.AmbientLight(0xb8c9a4, 0.42));
     const sun = new THREE.DirectionalLight(0xfff3dc, 3.8);
     sun.castShadow = true;
     // Lift shadowed forest detail without removing contact shadows.
@@ -272,9 +274,8 @@ export class GameEngine {
       // survival
       const drain = (input.sprint && this.sim.speed > 2 ? 1.9 : 1.15) * (sensing ? 1.1 : 1);
       this.hunger = Math.max(0, this.hunger - drain * dt);
-      if (this.hunger <= 0) this.health = Math.max(0, this.health - 4 * dt);
-      else if (this.hunger > 45) this.health = Math.min(100, this.health + 2.5 * dt);
-      if (this.health <= 0) { this.phase = "dead"; this.pushHud(true); }
+      // Hunger is a resource meter only; starvation never damages health or ends a run.
+      if (this.hunger > 45) this.health = Math.min(100, this.health + 2.5 * dt);
       this.rig.update(dt, this.sim, input.lookDX, input.lookDY, moveF, this.time);
     } else if (this.phase === "menu" || this.phase === "dead") {
       this.sim.update(dt, { dirX: 0, dirZ: 0, sprint: false, strike: false });
@@ -339,7 +340,7 @@ export class GameEngine {
     this.health = Math.min(100, this.health + 8);
     this.score += prey.def.points;
     this.eaten++;
-    const names = { mouse: "Field mouse", frog: "Tree frog", rabbit: "Wild rabbit" } as const;
+    const names = { mouse: "Field mouse", frog: "Tree frog", rabbit: "Wild rabbit", apple: "Wild apple" } as const;
     this.message = `+${prey.def.points}  ${names[prey.kind]} devoured`;
     this.messageId++;
   }
@@ -370,7 +371,7 @@ export class GameEngine {
 
     // underwater tint when the camera dips below the water line
     const underwater = this.camera.position.y < WATER_LEVEL && terrainHeight(this.camera.position.x, this.camera.position.z) < WATER_LEVEL;
-    (this.scene.fog as THREE.FogExp2).density = underwater ? 0.028 : this.baseFog;
+    (this.scene.fog as THREE.FogExp2).density = underwater ? 0.014 : this.baseFog;
   }
 
   private pushHud(force: boolean, sensing = false) {
