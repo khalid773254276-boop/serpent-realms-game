@@ -1,4 +1,4 @@
-// Dynamic third-person camera: orbit + auto-follow, speed FOV, terrain & trunk collision, strike punch, shake.
+// Stable third-person camera: deliberate orbit, movement-only follow, and obstacle-aware positioning.
 import * as THREE from "three";
 import { World } from "./world";
 import { SnakeSim } from "./snakeSim";
