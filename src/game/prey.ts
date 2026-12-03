@@ -4,7 +4,7 @@ import { World, PLAY_RADIUS, POND, WATER_LEVEL } from "./world";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { tileFbm, tileNoise, clamp } from "./noise";
 
-export type PreyKind = "mouse" | "frog" | "rabbit";
+export type PreyKind = "mouse" | "frog" | "rabbit" | "apple";
 
 interface KindDef {
   hitR: number; grow: number; food: number; points: number; speed: number; flee: number; notice: number; hop: boolean; count: number;
@@ -13,6 +13,7 @@ const KINDS: Record<PreyKind, KindDef> = {
   mouse: { hitR: 0.16, grow: 0.12, food: 22, points: 10, speed: 3.6, flee: 3.8, notice: 6, hop: false, count: 30 },
   frog: { hitR: 0.14, grow: 0.1, food: 18, points: 15, speed: 2.6, flee: 3.2, notice: 3.2, hop: true, count: 14 },
   rabbit: { hitR: 0.26, grow: 0.3, food: 48, points: 35, speed: 5.4, flee: 6.0, notice: 10, hop: true, count: 9 },
+  apple: { hitR: 0.22, grow: 0.04, food: 12, points: 5, speed: 0, flee: 0, notice: 0, hop: false, count: 20 },
 };
 
 function dataTexture(w: number, h: number, fn: (u: number, v: number) => [number, number, number]) {
@@ -35,6 +36,7 @@ function dataTexture(w: number, h: number, fn: (u: number, v: number) => [number
 let shared: {
   sphere: THREE.SphereGeometry; cone: THREE.ConeGeometry;
   mouseMat: THREE.MeshStandardMaterial; rabbitMat: THREE.MeshStandardMaterial; frogMat: THREE.MeshStandardMaterial;
+  appleMat: THREE.MeshStandardMaterial; leafMat: THREE.MeshStandardMaterial;
   pinkMat: THREE.MeshStandardMaterial; eyeMat: THREE.MeshStandardMaterial; goldEye: THREE.MeshStandardMaterial; whiteMat: THREE.MeshStandardMaterial; bellyMat: THREE.MeshStandardMaterial;
   ringTex: THREE.CanvasTexture;
 } | null = null;
@@ -70,6 +72,8 @@ function getShared() {
     sphere: new THREE.SphereGeometry(1, 16, 12),
     cone: new THREE.ConeGeometry(1, 1, 10),
     mouseMat: new THREE.MeshStandardMaterial({ map: fur(0.52, 0.42, 0.32, 3), roughness: 0.95 }),
+    appleMat: new THREE.MeshStandardMaterial({ color: 0xb72e20, roughness: 0.42 }),
+    leafMat: new THREE.MeshStandardMaterial({ color: 0x4f7d32, roughness: 0.7 }),
     rabbitMat: new THREE.MeshStandardMaterial({ map: fur(0.62, 0.5, 0.36, 8), roughness: 0.97 }),
     frogMat: new THREE.MeshStandardMaterial({ map: frogSkin, roughness: 0.32, metalness: 0 }),
     pinkMat: new THREE.MeshStandardMaterial({ color: 0xc98b86, roughness: 0.7 }),
@@ -120,6 +124,11 @@ function buildMesh(kind: PreyKind): THREE.Group {
       ell(g, s.frogMat, 0.016, 0.022, 0.05, sd * 0.055, 0.03, -0.02, 0, sd * 0.2, 0);
       ell(g, s.frogMat, 0.01, 0.01, 0.04, sd * 0.065, 0.012, 0.03);
     }
+  } else if (kind === "apple") {
+    ell(g, s.appleMat, 0.09, 0.095, 0.09, 0, 0.09, 0);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.035, 6), s.mouseMat);
+    stem.position.set(0, 0.19, 0); stem.castShadow = true; g.add(stem);
+    ell(g, s.leafMat, 0.035, 0.008, 0.018, 0.025, 0.19, 0, 0, 0.35, 0.25);
   } else {
     ell(g, s.rabbitMat, 0.085, 0.08, 0.15, 0, 0.1, 0);
     ell(g, s.rabbitMat, 0.055, 0.052, 0.07, 0, 0.14, 0.15);
@@ -196,6 +205,10 @@ export class Prey {
       this.mesh.scale.setScalar(Math.max(0.001, k));
       this.mesh.position.lerp(this.swallowTo, 0.5);
       if (this.eatenT >= 1) this.alive = false;
+      return;
+    }
+    if (this.kind === "apple") {
+      this.mesh.position.set(this.x, this.y, this.z);
       return;
     }
     const def = this.def;
@@ -295,6 +308,9 @@ export class PreyManager {
       if (Math.hypot(x, z) > PLAY_RADIUS - 4) continue;
       const h = this.world.groundHeight(x, z);
       if (h < WATER_LEVEL + 0.2) continue;
+      const clear = { x, z };
+      if (this.world.resolveTrees(clear, 0.28)) continue;
+      x = clear.x; z = clear.z;
       const pr = new Prey(kind, x, z, this.world);
       this.list.push(pr);
       this.group.add(pr.mesh);
