@@ -186,7 +186,7 @@ export class SnakeSim {
       let d = want - this.heading;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       // tight turns are limited by speed (body has to follow) but head can always pivot slowly
-      const maxTurn = 1.1 + (this.speed / (0.55 * k)) * 0.9;
+      const maxTurn = 1.45 + (this.speed / (0.55 * k)) * 1.15;
       this.heading += clamp(d, -maxTurn * dt, maxTurn * dt) * Math.min(1, Math.abs(d) * 2 + 0.3);
       const sprinting = input.sprint && this.stamina > 4;
       targetSpeed = Math.min(1, mag) * this.maxSpeed * (sprinting ? 1.95 : 1);
@@ -213,7 +213,7 @@ export class SnakeSim {
     this.speedFactor = sf;
     targetSpeed *= sf;
 
-    const accel = targetSpeed > this.speed ? 4.2 : 6.5;
+    const accel = targetSpeed > this.speed ? 5.0 : 9.0;
     this.speed += (targetSpeed - this.speed) * (1 - Math.exp(-accel * dt));
     if (this.speed < 0.01 && targetSpeed === 0) this.speed = 0;
 
@@ -251,7 +251,7 @@ export class SnakeSim {
     // head offset from guide (gait)
     const lat = this.gaitAmp * Math.sin((this.travelled / wavelength) * Math.PI * 2);
     this.swayPhase += dt * 0.8;
-    const idleSway = (1 - clamp(speedN * 3, 0, 1)) * 0.05 * k * Math.sin(this.swayPhase);
+    const idleSway = 0; // no idle head drift: keep the camera target stable when controls are released
     let nhx = this.gx - dirz * (lat + idleSway);
     let nhz = this.gz + dirx * (lat + idleSway);
     const p = { x: nhx, z: nhz };
