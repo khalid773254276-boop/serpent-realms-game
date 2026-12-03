@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "test:sim": "tsx tests/sim.test.ts",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "verify:launcher-icon": "test -s assets/serpent-realms-icon.jpg"
   },
   "dependencies": {
     "clsx": "2.1.1",
