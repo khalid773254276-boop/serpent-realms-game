@@ -1,4 +1,4 @@
-// Smooth third-person camera: automatic forward-facing follow with manual touch orbit.
+// Stable third-person camera: forward-facing follow with independent manual orbit.
 import * as THREE from "three";
 import { World } from "./world";
 import { SnakeSim } from "./snakeSim";
@@ -22,7 +22,7 @@ export class CameraRig {
   constructor(private camera: THREE.PerspectiveCamera, private world: World) {}
 
   snap(sim: SnakeSim) {
-    this.yaw = Math.atan2(sim.fwdZ, sim.fwdX);
+    this.yaw = sim.heading;
     this.updateTarget(sim);
     this.target.copy(this.targetGoal);
     this.dist = 3.8;
@@ -30,25 +30,27 @@ export class CameraRig {
   }
 
   private updateTarget(sim: SnakeSim) {
-    // Follow a stable point between the head and neck; smooth it separately from camera position.
-    const i = Math.min(40, sim.s.length - 1);
-    const hx = sim.cx[0] * 0.72 + sim.cx[i] * 0.28;
-    const hz = sim.cz[0] * 0.72 + sim.cz[i] * 0.28;
-    const ground = this.world.groundHeight(hx, hz);
-    this.targetGoal.set(hx, ground + sim.h[0] * 0.86 + sim.lift + 0.35 * sim.k, hz);
+    // Anchor to the guide path, not the laterally oscillating head mesh/rings.
+    // Aim slightly ahead of the snout so the camera looks in the snake's travel direction.
+    const lead = 0.85 * sim.k;
+    const x = sim.gx + Math.cos(sim.heading) * lead;
+    const z = sim.gz + Math.sin(sim.heading) * lead;
+    const ground = this.world.groundHeight(x, z);
+    const headHeight = Math.max(0.2, sim.h[0] * 0.86 + sim.lift);
+    this.targetGoal.set(x, ground + headHeight + 0.22 * sim.k, z);
   }
 
   strikePunch() {
-    // Intentionally no camera impulse: impacts must not shake the view.
+    // No camera impulse: impacts never shake the view.
   }
 
   update(dt: number, sim: SnakeSim, lookDX: number, lookDY: number, _moveForward: number, _time: number) {
     this.updateTarget(sim);
 
-    // Smooth target tracking removes frame-to-frame head/terrain jitter.
-    this.target.lerp(this.targetGoal, 1 - Math.exp(-8 * dt));
+    // Critically damped-style exponential smoothing, independent of snake gait.
+    this.target.lerp(this.targetGoal, 1 - Math.exp(-6.5 * dt));
 
-    // Touch/mouse drag temporarily owns the camera. It remains fully manual while dragging.
+    // Manual drag temporarily overrides automatic facing; releasing returns to forward follow.
     const hasLookInput = Math.abs(lookDX) >= 0.75 || Math.abs(lookDY) >= 0.75;
     if (hasLookInput) {
       if (Math.abs(lookDX) >= 0.75) this.yaw += lookDX * 0.0062;
@@ -58,21 +60,16 @@ export class CameraRig {
       this.manualLookTimer += dt;
     }
 
-    // Always face the snake's actual heading after the user releases manual camera control.
-    // This works while moving, turning, or briefly coasting—not only while pushing forward.
-    if (this.manualLookTimer > 0.85) {
-      const heading = Math.atan2(sim.fwdZ, sim.fwdX);
-      let delta = heading - this.yaw;
+    // Follow the snake's heading continuously, whether moving or turning in place.
+    if (this.manualLookTimer > 0.7) {
+      let delta = sim.heading - this.yaw;
       delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      const followRate = 3.2;
-      this.yaw += delta * (1 - Math.exp(-followRate * dt));
+      this.yaw += delta * (1 - Math.exp(-3.8 * dt));
     }
 
-    // Keep framing stable: only slow, deterministic distance adjustment for body growth.
-    const wantedDistance = 3.45 + 0.32 * clamp(sim.k, 0, 2);
-    this.dist += (wantedDistance - this.dist) * (1 - Math.exp(-1.5 * dt));
-
-    // Fixed FOV prevents acceleration/strike zoom pulses that can look like camera shake.
+    // Fixed camera distance and FOV eliminate zoom pumping and gait-related framing changes.
+    const wantedDistance = 3.8 + 0.12 * clamp(sim.k - 1, 0, 2);
+    this.dist += (wantedDistance - this.dist) * (1 - Math.exp(-1.2 * dt));
     this.fov = 60;
     this.place(dt, false);
   }
@@ -85,7 +82,7 @@ export class CameraRig {
     const steps = 20;
     const t = this.target;
 
-    // Keep the camera boom outside terrain and tree trunks.
+    // Collision checks may shorten the boom, but never add camera shake.
     for (let i = 1; i <= steps; i++) {
       const d = (i / steps) * this.dist;
       const x = t.x + dir.x * d;
@@ -107,14 +104,13 @@ export class CameraRig {
       this.pos.copy(this.desired);
       this.look.copy(t);
     } else {
-      // Same damping on every axis avoids abrupt camera snaps during normal following.
-      this.pos.lerp(this.desired, 1 - Math.exp(-5.5 * dt));
+      // Smooth follow with identical damping on all axes; no per-frame random offsets.
+      this.pos.lerp(this.desired, 1 - Math.exp(-5.0 * dt));
       const cameraGround = world.groundHeight(this.pos.x, this.pos.z);
       if (this.pos.y < cameraGround + 0.5) this.pos.y = cameraGround + 0.5;
-      this.look.lerp(t, 1 - Math.exp(-9 * dt));
+      this.look.lerp(t, 1 - Math.exp(-7.0 * dt));
     }
 
-    // Final obstacle correction; normal follow remains smoothly damped.
     const p = { x: this.pos.x, z: this.pos.z };
     if (this.pos.y < 20 && world.resolveTrees(p, 0.4)) {
       this.pos.x = p.x;
