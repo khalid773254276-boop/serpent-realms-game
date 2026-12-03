@@ -12,9 +12,7 @@ export class CameraRig {
   private look = new THREE.Vector3();
   private target = new THREE.Vector3();
   private fov = 62;
-  private idleTime = 0;
   private lastLookInput = 99;
-  private shake = 0;
   private tmp = new THREE.Vector3();
   collisionShrink = 0; // diagnostic: how much the camera was pulled in (m)
   groundClearance = 0; // diagnostic
@@ -37,7 +35,7 @@ export class CameraRig {
     this.target.set(hx, hy + 0.35 * sim.k, hz);
   }
 
-  strikePunch() { this.shake = Math.min(1, this.shake + 0.5); }
+  strikePunch() { /* camera remains stable during strikes */ }
 
   update(dt: number, sim: SnakeSim, lookDX: number, lookDY: number, moveForward: number, time: number) {
     this.updateTarget(sim);
@@ -61,21 +59,14 @@ export class CameraRig {
       const rate = (0.9 + 1.4 * clamp(moveForward, 0, 1)) * clamp(speedN, 0.3, 1.2);
       this.yaw += d * (1 - Math.exp(-rate * dt));
     }
-    if (this.lastLookInput > 2.0) {
-      const slope = clamp(sim.grade, -0.8, 0.8);
-      const wantPitch = 0.36 + slope * 0.35 + (speedN < 0.1 ? 0.06 : 0);
-      this.pitch += (wantPitch - this.pitch) * (1 - Math.exp(-0.8 * dt));
-    }
 
     // distance grows with body length and speed
     const wantDist = (2.5 + 1.0 * k) * (1 + 0.14 * clamp(speedN - 0.8, 0, 1));
     this.dist += (wantDist - this.dist) * (1 - Math.exp(-2.2 * dt));
-    this.idleTime = speedN < 0.1 ? this.idleTime + dt : 0;
 
     // FOV: wider when sprinting + strike punch
     const wantFov = 60 + clamp(speedN - 0.8, 0, 1.2) * 9 + (sim.strikeT >= 0 && sim.strikeT < 0.6 ? 5 : 0);
     this.fov += (wantFov - this.fov) * (1 - Math.exp(-5 * dt));
-    this.shake *= Math.exp(-6 * dt);
 
     this.place(sim, 1, dt, false, time, speedN);
   }
@@ -120,13 +111,8 @@ export class CameraRig {
     if (this.pos.y < 20 && world.resolveTrees(pp, 0.4)) { this.pos.x = pp.x; this.pos.z = pp.z; }
     this.look.lerp(t, instant ? 1 : 1 - Math.exp(-12 * dt));
 
-    const bob = Math.sin(time * 6.5) * 0.015 * clamp(speedN, 0, 1.5);
-    const sh = this.shake * 0.06 + (speedN > 1.2 ? 0.006 : 0);
-    this.camera.position.set(
-      this.pos.x + (Math.random() - 0.5) * sh,
-      this.pos.y + bob + (Math.random() - 0.5) * sh,
-      this.pos.z + (Math.random() - 0.5) * sh
-    );
+    // Deterministic camera placement: no procedural bob, random jitter, or residual shake.
+    this.camera.position.copy(this.pos);
     this.camera.lookAt(this.look);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
