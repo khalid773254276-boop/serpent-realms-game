@@ -256,7 +256,9 @@ export class GameEngine {
     let moveF = 0;
     if (this.phase === "playing") {
       this.timeAlive += dt;
-      const yaw = this.rig.yaw;
+      // Movement is relative to the serpent's own heading, not the freely orbiting camera.
+      // This keeps manual camera look independent from steering and prevents follow feedback.
+      const yaw = this.sim.heading;
       const fx = Math.cos(yaw), fz = Math.sin(yaw);
       const rx = -Math.sin(yaw), rz = Math.cos(yaw);
       // keep the stick magnitude (clamped), allow analogue speed
