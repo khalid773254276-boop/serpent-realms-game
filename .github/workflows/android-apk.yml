@@ -57,6 +57,25 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Enable automatic portrait and landscape rotation
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          source = manifest.read_text()
+          activity = re.search(r"<activity\\b[^>]*>", source)
+          if not activity:
+              raise SystemExit("Main Android activity tag not found")
+          tag = activity.group(0)
+          if "android:screenOrientation=" in tag:
+              tag = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="fullSensor"', tag)
+          else:
+              tag = tag[:-1] + ' android:screenOrientation="fullSensor">'
+          manifest.write_text(source[:activity.start()] + tag + source[activity.end():])
+          print("Configured Android activity for full sensor rotation")
+          PY
+
       - name: Sync web assets
         run: npx cap sync android
 
