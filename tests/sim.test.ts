@@ -162,6 +162,31 @@ test("camera: yaw stays locked while stationary despite residual speed", () => {
   assert.equal(rig.yaw, yaw0);
 });
 
+test("idle snake head does not drift after controls are released", () => {
+  const s = new SnakeSim(world, 0, 0, 0.4);
+  for (let i = 0; i < 180; i++) s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
+  const x = s.hx, z = s.hz;
+  for (let i = 0; i < 120; i++) s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
+  assert.ok(Math.hypot(s.hx - x, s.hz - z) < 1e-6, "idle head should remain stationary");
+});
+
+test("camera: stationary camera has no procedural shake or bob", () => {
+  const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.08, 600);
+  const s = new SnakeSim(world, 0, 0, 0.2);
+  const rig = new CameraRig(cam, world);
+  rig.snap(s);
+  for (let i = 0; i < 240; i++) {
+    s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
+    rig.update(1 / 60, s, 0, 0, 0, i / 60);
+  }
+  const p = cam.position.clone();
+  for (let i = 240; i < 360; i++) {
+    s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
+    rig.update(1 / 60, s, 0, 0, 0, i / 60);
+  }
+  assert.ok(cam.position.distanceTo(p) < 1e-5, "camera should remain still when snake is idle");
+});
+
 test("camera: never below terrain, never inside a trunk, shrinks boom near obstacles", () => {
   const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.08, 600);
   const s8 = new SnakeSim(world, 0, 0, 0);
