@@ -39,7 +39,6 @@ export default function App() {
     const el = document.documentElement;
     if (window.matchMedia("(pointer: coarse)").matches) {
       el.requestFullscreen?.().catch(() => {});
-      (screen.orientation as unknown as { lock?: (o: string) => Promise<void> })?.lock?.("landscape").catch(() => {});
     }
     engineRef.current?.startGame();
   }, []);
