@@ -1,0 +1,1 @@
+Trigger a clean Android APK build after adding launcher icon and strict APK validation.
