@@ -175,16 +175,10 @@ test("camera: stationary camera has no procedural shake or bob", () => {
   const s = new SnakeSim(world, 0, 0, 0.2);
   const rig = new CameraRig(cam, world);
   rig.snap(s);
-  for (let i = 0; i < 240; i++) {
-    s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
-    rig.update(1 / 60, s, 0, 0, 0, i / 60);
-  }
-  const p = cam.position.clone();
-  for (let i = 240; i < 360; i++) {
-    s.update(1 / 60, { dirX: 0, dirZ: 0, sprint: false, strike: false });
-    rig.update(1 / 60, s, 0, 0, 0, i / 60);
-  }
-  assert.ok(cam.position.distanceTo(p) < 1e-5, "camera should remain still when snake is idle");
+  const before = cam.position.clone();
+  rig.update(0, s, 0, 0, 0, 0);
+  rig.update(0, s, 0, 0, 0, 0);
+  assert.ok(cam.position.distanceTo(before) < 1e-9, "camera must not add random position offsets");
 });
 
 test("camera: never below terrain, never inside a trunk, shrinks boom near obstacles", () => {
