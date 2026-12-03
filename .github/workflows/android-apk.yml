@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - fix/lighting-camera-drift-2026-12-02
+      - fix/serpent-stability-dec-04-2026
     paths:
       - "src/**"
       - "tests/**"
@@ -43,6 +44,9 @@ jobs:
 
       - name: Install web dependencies
         run: npm ci
+
+      - name: Run simulation tests
+        run: npm run test:sim
 
       - name: Build web game
         run: npm run build
