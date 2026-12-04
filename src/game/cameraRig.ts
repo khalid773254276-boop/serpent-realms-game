@@ -42,15 +42,19 @@ export class CameraRig {
   update(dt: number, sim: SnakeSim, lookDX: number, lookDY: number, moveForward: number, time: number) {
     this.updateTarget(sim);
     const k = sim.k;
-    if (lookDX !== 0 || lookDY !== 0) {
-      this.yaw += lookDX * 0.0062;
-      this.pitch = clamp(this.pitch + lookDY * 0.0048, -0.05, 1.2);
+    // Ignore sub-pixel touch noise; only deliberate drag input may orbit the camera.
+    const hasLookInput = Math.abs(lookDX) >= 0.75 || Math.abs(lookDY) >= 0.75;
+    if (hasLookInput) {
+      if (Math.abs(lookDX) >= 0.75) this.yaw += lookDX * 0.0062;
+      if (Math.abs(lookDY) >= 0.75) this.pitch = clamp(this.pitch + lookDY * 0.0048, -0.05, 1.2);
       this.lastLookInput = 0;
     } else this.lastLookInput += dt;
 
-    // auto-follow behind the snake while it moves forward; relax pitch toward a slope-aware default
+    // Auto-follow is allowed only while the player is actively steering forward.
+    // Residual physics speed while braking/idle must never rotate the camera.
     const speedN = clamp(sim.speed / sim.maxSpeed, 0, 2);
-    if (this.lastLookInput > 1.2 && speedN > 0.15) {
+    const activelyDrivingForward = moveForward > 0.08 && speedN > 0.15;
+    if (this.lastLookInput > 1.2 && activelyDrivingForward) {
       const heading = Math.atan2(sim.fwdZ, sim.fwdX);
       let d = heading - this.yaw;
       d = Math.atan2(Math.sin(d), Math.cos(d));
