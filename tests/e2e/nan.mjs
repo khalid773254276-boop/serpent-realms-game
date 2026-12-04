@@ -1,6 +1,6 @@
 export default {
   async run(page) {
-    await page.waitForFunction(() => window.__serpent && window.__serpent.phase === "menu", null, { timeout: 150000 });
+    await page.waitForFunction(() => window.__serpentStore && window.__serpentStore.getSnapshot().ready, null, { timeout: 150000 });
     const res = await page.evaluate(() => {
       let bad = 0, meshes = 0, tris = 0;
       window.__serpent.scene.traverse((o) => {

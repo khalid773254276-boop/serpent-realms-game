@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Must match the master artwork's black surround (BG=#000000 in scripts/generate-icons.sh).
+         A light value here would show through as a white margin around the adaptive foreground. -->
+    <color name="ic_launcher_background">#000000</color>
+</resources>

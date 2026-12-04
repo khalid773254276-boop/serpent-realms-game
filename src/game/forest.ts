@@ -3,7 +3,7 @@
 // chunk, frustum + distance culled, and shares a GPU wind animation.
 import * as THREE from "three";
 import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { CHUNK, CHUNKS, HALF, World, Plant } from "./world";
+import { CHUNK, CHUNKS, World, Plant } from "./world";
 import { fbm, mulberry32 } from "./noise";
 import { makeBarkTextures, makeRockTextures, makeLeafCard, makeGrassCard, makeFernCard, makeFlowerCard } from "./textures";
 
@@ -181,35 +181,57 @@ function buildBush(variant: number): THREE.BufferGeometry {
 }
 
 /** Fern fronds: single quad per frond bent upwards, with full-card UVs */
+/**
+ * Fern: a ring of arching fronds around a raised crown. Each frond is a 3-segment strip that lifts
+ * then droops, with outward-leaning normals, so it reads as a 3D rosette from any camera angle
+ * instead of the flat pancake a single horizontal card produces.
+ */
 function buildFernCards(): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  const n = 5;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + 0.4;
+  const fronds = 7;
+  const rows = [0, 0.32, 0.66, 1];
+  for (let i = 0; i < fronds; i++) {
+    const a = (i / fronds) * Math.PI * 2 + (i % 2) * 0.22;
     const dx = Math.cos(a), dz = Math.sin(a);
-    const L = 1.0;
-    const w = 0.9;
-    const mk = (t: number, side: number) => V(dx * L * t * 0.95 - dz * w * 0.5 * side * (0.6 + 0.4 * t), 0.06 + Math.sin(t * 1.5) * 0.42 * L, dz * L * t * 0.95 + dx * w * 0.5 * side * (0.6 + 0.4 * t));
-    // two-segment bent card (UV v split)
-    const rows = [0, 0.5, 1];
+    // lift first, then arch over and droop at the tip
+    const arc = (t: number) => 0.1 + Math.sin(t * 2.1) * 0.62 - t * t * 0.5;
+    const spread = (t: number) => 0.12 + t * 0.98;
+    const width = (t: number) => 0.3 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.08)) + 0.05;
+    const mk = (t: number, side: number) => {
+      const along = spread(t);
+      const w = width(t) * side;
+      return V(dx * along - dz * w, arc(t) + t * 0.04, dz * along + dx * w);
+    };
+    const normal = (t: number) => {
+      // blend an upward normal at the base into an outward normal towards the tip
+      const up = 1 - t * 0.75;
+      const out = V(dx * (1 - up) * 1.4, up, dz * (1 - up) * 1.4);
+      return out.normalize();
+    };
     const base = b.count;
-    const nrm = V(0, 1, 0);
     for (const t of rows) {
-      b.vert(mk(t, -1), nrm, 0, t, 0.5 + 0.5 * t);
-      b.vert(mk(t, 1), nrm, 1, t, 0.5 + 0.5 * t);
+      const n = normal(t);
+      for (const side of [-1, 1]) {
+        const p = mk(t, side);
+        b.vert(p, n, side < 0 ? 0 : 1, t, 0.45 + 0.55 * t);
+      }
     }
-    for (let r = 0; r < 2; r++) {
+    for (let r = 0; r < rows.length - 1; r++) {
       const a0 = base + r * 2;
       b.idx.push(a0, a0 + 1, a0 + 3, a0, a0 + 3, a0 + 2);
     }
+    // back faces (double-sided frond without paying for DoubleSide on the whole material)
     const b2 = b.count;
     for (const t of rows) {
-      b.vert(mk(t, -1), nrm, 0, t, 0.5 + 0.5 * t);
-      b.vert(mk(t, 1), nrm, 1, t, 0.5 + 0.5 * t);
+      const n = normal(t).multiplyScalar(-1);
+      for (const side of [1, -1]) {
+        const p = mk(t, side);
+        b.vert(p, n, side < 0 ? 0 : 1, t, 0.45 + 0.55 * t);
+      }
     }
-    for (let r = 0; r < 2; r++) {
+    for (let r = 0; r < rows.length - 1; r++) {
       const a0 = b2 + r * 2;
-      b.idx.push(a0, a0 + 3, a0 + 1, a0, a0 + 2, a0 + 3);
+      b.idx.push(a0, a0 + 1, a0 + 3, a0, a0 + 3, a0 + 2);
     }
   }
   return b.build();
@@ -316,7 +338,7 @@ export function addWind(mat: THREE.Material, uTime: { value: number }, amp: numb
 }
 
 // ------------------------------------------------------------------ scatter management
-interface Entry { mesh: THREE.InstancedMesh; mx: number; mz: number; range: number; minRange: number; shadowRange: number }
+interface Entry { mesh: THREE.InstancedMesh; mx: number; mz: number; range: number; minRange: number; shadowRange: number; step: number }
 
 export class Forest {
   readonly group = new THREE.Group();
@@ -326,9 +348,14 @@ export class Forest {
   private minRangeNext = 0;
 
   private view = 1;
+  /** >1 = coarser scatter buckets (same draw calls, fewer small meshes, cheaper CPU culling) */
+  private chBias = 2;
+  /** the geometry used for trunks+canopies; those keep fine 32 m chunk culling */
+  private treeGeoRef: THREE.BufferGeometry | null = null;
 
   constructor(world: World, q: { tex: number; aniso: number; shadows: boolean; view?: number }) {
     this.view = q.view ?? 1;
+    this.chBias = this.view < 0.8 ? 4 : 2;
     const tq = { tex: q.tex, aniso: q.aniso };
     const bark = makeBarkTextures(tq, q.tex);
     const rock = makeRockTextures(tq, q.tex);
@@ -359,7 +386,7 @@ export class Forest {
     const mushMat = new THREE.MeshStandardMaterial({ roughness: 0.55, vertexColors: true, color: 0xd9b48a });
 
     // ---- trees: full-detail near LOD and a cheap far LOD (complementary distance ranges)
-    const NEAR = 62 * this.view;
+    const NEAR = 42 * this.view;
     for (let v = 0; v < 3; v++) {
       const list = world.trees.filter((t) => t.variant === v);
       const place = (t: (typeof list)[0], d: THREE.Object3D) => d.position.set(t.x, t.y, t.z);
@@ -367,33 +394,34 @@ export class Forest {
       const tint = (c: THREE.Color, i: number) => c.setHSL(0.26 + ((i * 37) % 17) * 0.004 - 0.02, 0.55, 0.42 + ((i * 53) % 11) * 0.012);
       const near = buildTree(v, 0);
       this.minRangeNext = 0;
+      this.treeGeoRef ??= near.wood;
       this.scatter(list, near.wood, barkMat, place, orient, NEAR, 45, true);
       this.scatter(list, near.leaves, leafMats[v], place, orient, NEAR, 45, true, tint);
       const far = buildTree(v, 1);
       this.minRangeNext = NEAR;
-      this.scatter(list, far.wood, barkMat, place, orient, 118, 0, false);
-      this.scatter(list, far.leaves, leafMats[v], place, orient, 118, 0, false, tint);
+      this.scatter(list, far.wood, barkMat, place, orient, 96, 0, false);
+      this.scatter(list, far.leaves, leafMats[v], place, orient, 96, 0, false, tint);
       this.minRangeNext = 0;
     }
     // ---- understory
     for (let v = 0; v < 2; v++) {
       const bush = buildBush(v);
-      this.scatter(world.bushes.filter((p) => p.variant === v), bush, bushMats[v], (p, d) => d.position.set(p.x, p.y - 0.05, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 110, 40, true, (c, i) => c.setHSL(0.27 + ((i * 29) % 13) * 0.004, 0.5, 0.45 + ((i * 17) % 9) * 0.015));
+      this.scatter(world.bushes.filter((p) => p.variant === v), bush, bushMats[v], (p, d) => d.position.set(p.x, p.y - 0.05, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 46, 22, true, (c, i) => c.setHSL(0.27 + ((i * 29) % 13) * 0.004, 0.5, 0.45 + ((i * 17) % 9) * 0.015));
       const fern = buildFernCards();
-      if (v === 0) this.scatter(world.ferns, fern, fernMats[0], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 75, 0, false, (c, i) => c.setHSL(0.28 + ((i * 29) % 13) * 0.004, 0.5, 0.5 + ((i * 17) % 9) * 0.015));
+      if (v === 0) this.scatter(world.ferns, fern, fernMats[0], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 40, 0, false, (c, i) => c.setHSL(0.28 + ((i * 29) % 13) * 0.004, 0.5, 0.5 + ((i * 17) % 9) * 0.015));
     }
     const grassGeo = buildCrossedCards(0.7, 0.42, 3);
     for (let v = 0; v < 1; v++) {
-      this.scatter(world.grass, grassGeo, grassMats[v], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.set(p.s, p.s * (0.8 + (p.rot % 1) * 0.5), p.s); }, 48, 0, false, (c, i) => c.setHSL(0.24 + ((i * 31) % 17) * 0.004, 0.55, 0.55 + ((i * 13) % 7) * 0.03));
+      this.scatter(world.grass, grassGeo, grassMats[v], (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.set(p.s, p.s * (0.8 + (p.rot % 1) * 0.5), p.s); }, 26, 0, false, (c, i) => c.setHSL(0.24 + ((i * 31) % 17) * 0.004, 0.55, 0.55 + ((i * 13) % 7) * 0.03));
     }
-    this.scatter(world.flowers, buildCrossedCards(0.5, 0.5, 2), flowerMat, (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 55, 0, false, (c) => c.setRGB(1.1, 1.1, 1.1));
+    this.scatter(world.flowers, buildCrossedCards(0.5, 0.5, 2), flowerMat, (p, d) => d.position.set(p.x, p.y - 0.02, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s); }, 34, 0, false, (c) => c.setRGB(1.1, 1.1, 1.1));
     for (let v = 0; v < 1; v++) {
-      this.scatter(world.mushrooms, buildMushroom(v), mushMat, (p, d) => d.position.set(p.x, p.y - 0.01, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s * 1.4); }, 45, 0, true);
+      this.scatter(world.mushrooms, buildMushroom(v), mushMat, (p, d) => d.position.set(p.x, p.y - 0.01, p.z), (p, d) => { d.rotation.y = p.rot; d.scale.setScalar(p.s * 1.4); }, 26, 0, true);
     }
     // ---- boulders & logs (match collision shapes exactly)
     const rockGeo = buildRock();
     const rocksAsPlants = world.rocks.map((r) => ({ ...r, s: 1, variant: 0 })) as unknown as (Plant & typeof world.rocks[0])[];
-    this.scatter(rocksAsPlants, rockGeo, rockMat, (r, d) => d.position.set(r.x, r.y, r.z), (r, d) => { d.rotation.y = -r.rot; d.scale.set(r.rx, r.h, r.rz); }, 130, 60, true);
+    this.scatter(rocksAsPlants, rockGeo, rockMat, (r, d) => d.position.set(r.x, r.y, r.z), (r, d) => { d.rotation.y = -r.rot; d.scale.set(r.rx, r.h, r.rz); }, 60, 32, true);
     const logGeo = buildLog();
     const logs = world.logs.map((l) => ({ ...l, s: 1, variant: 0, y: l.cy })) as unknown as (Plant & typeof world.logs[0])[];
     const up = V(0, 1, 0);
@@ -401,7 +429,7 @@ export class Forest {
       const dir = V(l.ax * Math.cos(l.tilt), Math.sin(l.tilt), l.az * Math.cos(l.tilt)).normalize();
       d.quaternion.setFromUnitVectors(up, dir);
       d.scale.set(l.r, Math.hypot(l.half * 2, l.y1 - l.y0), l.r);
-    }, 110, 50, true);
+    }, 84, 36, true);
   }
 
   private scatter<T extends { x: number; z: number }>(
@@ -412,10 +440,18 @@ export class Forest {
   ) {
     range *= this.view;
     shadowRange *= this.view;
+    // Small scatter (ground cover) is bucketed into `chBias`-sized blocks: with 32 m chunks a single
+    // species produced ~25 mostly-empty InstancedMeshes in range at once. Coarser buckets keep the
+    // same culling behaviour for a fraction of the draw calls. Trees keep 32 m chunks so their
+    // tighter far LOD still culls per chunk.
+    const big = geo === this.treeGeoRef;
+    const step = big ? CHUNK : CHUNK * this.chBias;
+    const nb = Math.ceil((CHUNK * CHUNKS) / step);
+    const halfC = (CHUNK * CHUNKS) / 2;
     const groups = new Map<number, T[]>();
     for (const it of items) {
-      const cx = Math.min(CHUNKS - 1, Math.max(0, Math.floor((it.x + HALF) / CHUNK)));
-      const cz = Math.min(CHUNKS - 1, Math.max(0, Math.floor((it.z + HALF) / CHUNK)));
+      const cx = Math.min(nb - 1, Math.max(0, Math.floor((it.x + halfC) / step)));
+      const cz = Math.min(nb - 1, Math.max(0, Math.floor((it.z + halfC) / step)));
       const key = cz * CHUNKS + cx;
       let arr = groups.get(key);
       if (!arr) groups.set(key, (arr = []));
@@ -423,8 +459,8 @@ export class Forest {
     }
     const c = new THREE.Color();
     groups.forEach((arr, key) => {
-      const cx = key % CHUNKS;
-      const cz = Math.floor(key / CHUNKS);
+      const cx = key % nb;
+      const cz = Math.floor(key / nb);
       const mesh = new THREE.InstancedMesh(geo, mat, arr.length);
       for (let i = 0; i < arr.length; i++) {
         const d = this.dummy;
@@ -446,14 +482,14 @@ export class Forest {
       mesh.castShadow = castShadow;
       mesh.receiveShadow = true;
       this.group.add(mesh);
-      this.entries.push({ mesh, mx: -HALF + (cx + 0.5) * CHUNK, mz: -HALF + (cz + 0.5) * CHUNK, range, minRange: this.minRangeNext, shadowRange: castShadow ? shadowRange : 0 });
+      this.entries.push({ mesh, mx: -halfC + (cx + 0.5) * step, mz: -halfC + (cz + 0.5) * step, range, minRange: this.minRangeNext, shadowRange: castShadow ? shadowRange : 0, step });
     });
   }
 
   update(px: number, pz: number, t: number) {
     this.time.value = t;
     for (const e of this.entries) {
-      const d = Math.hypot(e.mx - px, e.mz - pz) - CHUNK * 0.75;
+      const d = Math.hypot(e.mx - px, e.mz - pz) - e.step * 0.75;
       const vis = d < e.range && (e.minRange === 0 || d >= e.minRange);
       if (e.mesh.visible !== vis) e.mesh.visible = vis;
       if (vis) e.mesh.castShadow = d < e.shadowRange && e.shadowRange > 0;
@@ -465,5 +501,20 @@ export class Forest {
     for (const e of this.entries) if (e.mesh.visible) n++;
     return n;
   }
-}
 
+  dispose() {
+    for (const e of this.entries) {
+      // geometries are shared per species, materials per species: dispose the unique set once
+      e.mesh.geometry.dispose();
+      const mats = Array.isArray(e.mesh.material) ? e.mesh.material : [e.mesh.material];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        std.map?.dispose();
+        std.normalMap?.dispose();
+        m.dispose();
+      }
+    }
+    this.entries.length = 0;
+    this.group.clear();
+  }
+}

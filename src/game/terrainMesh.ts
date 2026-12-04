@@ -1,7 +1,7 @@
 // Chunked terrain with two LODs (0.5 m near / 2 m far), skirts to hide LOD cracks, and a blended
 // PBR ground material (leaf-litter / dirt splat, macro-tiling break, vertex-tinted moss).
 import * as THREE from "three";
-import { CHUNK, CHUNKS, HALF, WATER_LEVEL, terrainHeight, World } from "./world";
+import { CHUNK, CHUNKS, HALF, WATER_LEVEL, World } from "./world";
 import { fbm, smoothstep, clamp } from "./noise";
 import { makeGroundTextures, makeWaterNormal } from "./textures";
 
@@ -10,7 +10,8 @@ const LOD1_SEGS = 16;
 const SKIRT = 1.6;
 const UV_SCALE = 1 / 3.2;
 
-function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: boolean) {
+function buildChunkGeometry(hf: (x: number, z: number) => number, cx: number, cz: number, segs: number, fineNormals: boolean) {
+  const th = hf;
   const x0 = -HALF + cx * CHUNK;
   const z0 = -HALF + cz * CHUNK;
   const step = CHUNK / segs;
@@ -20,7 +21,7 @@ function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: b
   let grid: Float32Array | null = null;
   if (fineNormals) {
     grid = new Float32Array(pad * pad);
-    for (let j = 0; j < pad; j++) for (let i = 0; i < pad; i++) grid[j * pad + i] = terrainHeight(x0 + (i - 1) * step, z0 + (j - 1) * step);
+    for (let j = 0; j < pad; j++) for (let i = 0; i < pad; i++) grid[j * pad + i] = th(x0 + (i - 1) * step, z0 + (j - 1) * step);
   }
   const skirtCount = segs * 4;
   const vcount = n * n + (skirtCount + 4);
@@ -44,10 +45,10 @@ function buildChunkGeometry(cx: number, cz: number, segs: number, fineNormals: b
         const l = Math.hypot(dx, 1, dz);
         nx = -dx / l; ny = 1 / l; nz = -dz / l;
       } else {
-        h = terrainHeight(wx, wz);
+        h = th(wx, wz);
         const e = 0.5;
-        const dx = (terrainHeight(wx + e, wz) - terrainHeight(wx - e, wz)) / (2 * e);
-        const dz = (terrainHeight(wx, wz + e) - terrainHeight(wx, wz - e)) / (2 * e);
+        const dx = (th(wx + e, wz) - th(wx - e, wz)) / (2 * e);
+        const dz = (th(wx, wz + e) - th(wx, wz - e)) / (2 * e);
         const l = Math.hypot(dx, 1, dz);
         nx = -dx / l; ny = 1 / l; nz = -dz / l;
       }
@@ -116,9 +117,11 @@ export class TerrainMesh {
   readonly water: THREE.Mesh;
   private chunks: { mesh: THREE.Mesh; lod0: THREE.BufferGeometry; lod1: THREE.BufferGeometry; cx: number; cz: number; mx: number; mz: number }[] = [];
   private waterNormal: THREE.DataTexture;
+  private waterTime = { value: 0 };
   material: THREE.MeshStandardMaterial;
 
-  constructor(_world: World, q: { tex: number; aniso: number }) {
+  constructor(world: World, q: { tex: number; aniso: number }) {
+    const hf = (x: number, z: number) => world.terrainAt(x, z);
     const tex = makeGroundTextures(q, q.tex);
     const mat = new THREE.MeshStandardMaterial({
       map: tex.map,
@@ -150,8 +153,8 @@ export class TerrainMesh {
 
     for (let cz = 0; cz < CHUNKS; cz++) {
       for (let cx = 0; cx < CHUNKS; cx++) {
-        const lod0 = buildChunkGeometry(cx, cz, LOD0_SEGS, true);
-        const lod1 = buildChunkGeometry(cx, cz, LOD1_SEGS, false);
+        const lod0 = buildChunkGeometry(hf, cx, cz, LOD0_SEGS, true);
+        const lod1 = buildChunkGeometry(hf, cx, cz, LOD1_SEGS, false);
         const mesh = new THREE.Mesh(lod1, mat);
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
@@ -164,16 +167,48 @@ export class TerrainMesh {
     this.waterNormal = makeWaterNormal(q);
     this.waterNormal.repeat.set(40, 40);
     const wm = new THREE.MeshPhysicalMaterial({
-      color: 0x1d3b34,
-      roughness: 0.04,
+      color: 0x16302c,
+      roughness: 0.035,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.94,
       normalMap: this.waterNormal,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      envMapIntensity: 1.5,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      envMapIntensity: 1.15,
       clearcoat: 1,
+      clearcoatRoughness: 0.03,
+      thickness: 0.6,
+      attenuationColor: new THREE.Color(0x2c6b57),
+      attenuationDistance: 2.5,
     });
+    // ripple the surface in world space: UV from the lake plane, scrolled by time
+    wm.onBeforeCompile = (sh) => {
+      sh.uniforms.uWaterTime = this.waterTime;
+      sh.vertexShader = sh.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWaterUv;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWaterUv = position.xy * 0.02;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vWaterUv;\nuniform float uWaterTime;")
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+          vec3 nA = texture2D( normalMap, vWaterUv + vec2( uWaterTime * 0.006, uWaterTime * 0.004 ) ).xyz * 2.0 - 1.0;
+          vec3 nB = texture2D( normalMap, vWaterUv * 0.53 + vec2( -uWaterTime * 0.004, uWaterTime * 0.0055 ) ).xyz * 2.0 - 1.0;
+          vec3 ripple = normalize( vec3( ( nA.xy + nB.xy ) * normalScale, 1.0 ) );
+          normal = normalize( tbn * ripple );`
+        )
+        .replace(
+          "#include <opaque_fragment>",
+          `
+          float fres = pow( 1.0 - saturate( dot( normalize( vViewPosition ), normal ) ), 4.0 );
+          // a lake is dark green-teal in the body and sky-bright only at grazing angles
+          vec3 deepTint = vec3( 0.055, 0.16, 0.14 );
+          outgoingLight = mix( outgoingLight * deepTint * 2.2, outgoingLight, fres );
+          outgoingLight = mix( outgoingLight, vec3( 0.5, 0.62, 0.66 ), fres * 0.29 );
+          diffuseColor.a = mix( 0.94, 0.98, fres );
+          #include <opaque_fragment>`
+        );
+    };
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(CHUNK * CHUNKS * 1.4, CHUNK * CHUNKS * 1.4, 1, 1), wm);
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = WATER_LEVEL;
@@ -190,5 +225,21 @@ export class TerrainMesh {
       c.mesh.visible = d < 170;
     }
     this.waterNormal.offset.set(t * 0.012, t * 0.007);
+    this.waterTime.value = t;
+  }
+
+  dispose() {
+    for (const c of this.chunks) {
+      c.lod0.dispose();
+      c.lod1.dispose();
+    }
+    this.chunks.length = 0;
+    (this.material.map as THREE.Texture | null)?.dispose();
+    (this.material.normalMap as THREE.Texture | null)?.dispose();
+    this.material.dispose();
+    this.waterNormal.dispose();
+    (this.water.material as THREE.Material).dispose();
+    this.water.geometry.dispose();
+    this.group.clear();
   }
 }

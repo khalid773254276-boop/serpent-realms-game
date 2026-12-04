@@ -1,47 +1,101 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { GameEngine } from "../game/engine";
+import type { Settings } from "../game/state";
 
-/** Floating virtual joystick (left), drag-to-look (anywhere on the right), Strike/Sprint/Scent buttons. */
-export function TouchControls({ engine, canvas }: { engine: GameEngine; canvas: HTMLCanvasElement | null }) {
+interface Props {
+  engine: GameEngine;
+  canvas: HTMLCanvasElement | null;
+  settings: Settings;
+  paused: boolean;
+}
+
+const R = 60; // joystick radius in CSS px
+
+/**
+ * Mobile-first control layer.
+ *  · Left: floating thumb stick (analog, 8-way, works with a real touch or a mouse).
+ *  · Right: drag anywhere to orbit the camera, two-finger pinch to zoom.
+ *  · Strike / Sprint / Scent buttons bottom-right, pause and recenter within thumb reach.
+ * All pointers are tracked independently so the stick and the camera can be used at the same time.
+ */
+export function TouchControls({ engine, canvas, settings, paused }: Props) {
   const [stick, setStick] = useState<{ ox: number; oy: number; x: number; y: number } | null>(null);
   const stickId = useRef<number | null>(null);
   const lookId = useRef<number | null>(null);
   const lookLast = useRef({ x: 0, y: 0 });
-  const [coarse] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  const pinchDist = useRef(0);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const [coarse] = useState(() => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+  const apply = useCallback(() => engine.__refreshInput(), [engine]);
 
-  const R = 56;
-  const apply = () => engine.__refreshInput();
-
-  // Look: pointer drag on the canvas (mouse drag on desktop; right-hand touch)
+  // camera drag + pinch: bound to the canvas so UI buttons never steal the gesture
   useEffect(() => {
     if (!canvas) return;
-    const down = (e: PointerEvent) => {
-      if (e.pointerType === "touch" && e.clientX < window.innerWidth * 0.42) return;
+    const onDown = (e: PointerEvent) => {
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.current.size === 2) {
+        const [a, b] = [...pointers.current.values()];
+        pinchDist.current = Math.hypot(a.x - b.x, a.y - b.y);
+        return;
+      }
+      // on touch, only the right 55% of the screen rotates the camera; the left belongs to the stick
+      if (e.pointerType === "touch" && e.clientX < window.innerWidth * 0.45) return;
       if (lookId.current !== null) return;
       lookId.current = e.pointerId;
       lookLast.current = { x: e.clientX, y: e.clientY };
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointercapture is best-effort */
+      }
     };
-    const move = (e: PointerEvent) => {
+    const onMove = (e: PointerEvent) => {
+      if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.current.size === 2) {
+        const [a, b] = [...pointers.current.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinchDist.current > 0) engine.rig?.zoom((d - pinchDist.current) * 0.004);
+        pinchDist.current = d;
+        return;
+      }
       if (e.pointerId !== lookId.current) return;
-      engine.input.lookDX += e.clientX - lookLast.current.x;
-      engine.input.lookDY += e.clientY - lookLast.current.y;
+      const dx = e.clientX - lookLast.current.x;
+      const dy = e.clientY - lookLast.current.y;
+      engine.input.lookDX += dx;
+      engine.input.lookDY += dy;
       lookLast.current = { x: e.clientX, y: e.clientY };
     };
-    const up = (e: PointerEvent) => {
+    const onUp = (e: PointerEvent) => {
+      pointers.current.delete(e.pointerId);
+      if (pointers.current.size < 2) pinchDist.current = 0;
       if (e.pointerId === lookId.current) lookId.current = null;
     };
-    canvas.addEventListener("pointerdown", down);
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointermove", onMove);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onUp);
+    canvas.addEventListener("lostpointercapture", onUp);
     return () => {
-      canvas.removeEventListener("pointerdown", down);
-      canvas.removeEventListener("pointermove", move);
-      canvas.removeEventListener("pointerup", up);
-      canvas.removeEventListener("pointercancel", up);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("lostpointercapture", onUp);
     };
   }, [canvas, engine]);
+
+  // release everything if the game pauses or unmounts mid-press
+  useEffect(() => {
+    if (!paused) return;
+    stickId.current = null;
+    lookId.current = null;
+    setStick(null);
+    engine.touch.moveX = 0;
+    engine.touch.moveY = 0;
+    engine.touch.sprint = false;
+    engine.touch.sense = false;
+    apply();
+  }, [paused, engine, apply]);
 
   const setVec = (x: number, y: number) => {
     engine.touch.moveX = x;
@@ -51,6 +105,7 @@ export function TouchControls({ engine, canvas }: { engine: GameEngine; canvas: 
 
   const onStickDown = (e: React.PointerEvent) => {
     if (stickId.current !== null) return;
+    e.stopPropagation();
     stickId.current = e.pointerId;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setStick({ ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY });
@@ -60,9 +115,17 @@ export function TouchControls({ engine, canvas }: { engine: GameEngine; canvas: 
     let dx = e.clientX - stick.ox;
     let dy = e.clientY - stick.oy;
     const d = Math.hypot(dx, dy);
-    if (d > R) { dx = (dx / d) * R; dy = (dy / d) * R; }
+    if (d > R) {
+      dx = (dx / d) * R;
+      dy = (dy / d) * R;
+    }
     setStick({ ...stick, x: stick.ox + dx, y: stick.oy + dy });
-    setVec(dx / R, -dy / R);
+    // dead zone so a resting thumb cannot creep the snake forward
+    const nx = dx / R;
+    const ny = -dy / R;
+    const mag = Math.hypot(nx, ny);
+    if (mag < 0.12) setVec(0, 0);
+    else setVec(nx, ny);
   };
   const onStickUp = (e: React.PointerEvent) => {
     if (e.pointerId !== stickId.current) return;
@@ -72,18 +135,37 @@ export function TouchControls({ engine, canvas }: { engine: GameEngine; canvas: 
   };
 
   const hold = (key: "sprint" | "sense") => ({
-    onPointerDown: (e: React.PointerEvent) => { e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); engine.touch[key] = true; apply(); },
-    onPointerUp: () => { engine.touch[key] = false; apply(); },
-    onPointerCancel: () => { engine.touch[key] = false; apply(); },
+    onPointerDown: (e: React.PointerEvent) => {
+      e.stopPropagation();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      engine.touch[key] = true;
+      if (key === "sense") engine.rig?.resetZoom();
+      apply();
+    },
+    onPointerUp: () => {
+      engine.touch[key] = false;
+      apply();
+    },
+    onPointerCancel: () => {
+      engine.touch[key] = false;
+      apply();
+    },
+    onPointerLeave: () => {
+      engine.touch[key] = false;
+      apply();
+    },
   });
 
-  const btn = "pointer-events-auto flex items-center justify-center rounded-full border border-white/25 bg-black/40 text-amber-50 backdrop-blur-sm active:scale-95 active:bg-amber-900/60";
+  const strike = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    engine.input.strikePressed = true;
+    engine.ambience?.strike();
+  };
 
   return (
-    <div className="absolute inset-0 z-10" style={{ pointerEvents: "none" }}>
-      {/* joystick zone */}
+    <div className={coarse ? "touch-layer coarse" : "touch-layer"} data-testid="touch-controls">
       <div
-        className="pointer-events-auto absolute bottom-0 left-0 h-[70%] w-[42%]"
+        className="stick-zone"
         style={{ touchAction: "none" }}
         onPointerDown={onStickDown}
         onPointerMove={onStickMove}
@@ -92,30 +174,59 @@ export function TouchControls({ engine, canvas }: { engine: GameEngine; canvas: 
         data-testid="stick-zone"
       />
       {!stick && coarse && (
-        <div className="pointer-events-none absolute bottom-10 left-10 h-28 w-28 rounded-full border border-white/20 bg-white/5">
-          <div className="absolute left-1/2 top-1/2 h-12 w-12 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/30 bg-white/10" />
+        <div className="stick-rest" aria-hidden>
+          <div className="stick-knob" />
         </div>
       )}
       {stick && (
         <>
-          <div className="pointer-events-none absolute rounded-full border border-white/30 bg-white/10" style={{ left: stick.ox - R, top: stick.oy - R, width: R * 2, height: R * 2 }} />
-          <div className="pointer-events-none absolute rounded-full border border-amber-200/60 bg-amber-200/30" style={{ left: stick.x - 24, top: stick.y - 24, width: 48, height: 48 }} />
+          <div className="stick-base" style={{ left: stick.ox - R, top: stick.oy - R, width: R * 2, height: R * 2 }} />
+          <div className="stick-active" style={{ left: stick.x - 26, top: stick.y - 26 }} />
         </>
       )}
-      {/* action buttons */}
-      <div className="absolute bottom-6 right-5 flex items-end gap-3 md:bottom-8 md:right-8" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-        <div className="flex flex-col gap-3">
-          <button className={`${btn} h-14 w-14 text-[10px] uppercase tracking-wider`} {...hold("sense")} data-testid="sense-btn">Scent</button>
-          <button className={`${btn} h-14 w-14 text-[10px] uppercase tracking-wider`} {...hold("sprint")} data-testid="sprint-btn">Sprint</button>
+
+      <div className="action-cluster">
+        <div className="action-column">
+          <button className="round-btn small" {...hold("sense")} data-testid="sense-btn" aria-label="Scent">
+            <span className="glyph">◎</span>
+            <span className="label">Scent</span>
+          </button>
+          <button className="round-btn small" {...hold("sprint")} data-testid="sprint-btn" aria-label="Sprint">
+            <span className="glyph">»</span>
+            <span className="label">Sprint</span>
+          </button>
         </div>
-        <button
-          className={`${btn} h-24 w-24 border-amber-300/60 bg-gradient-to-br from-red-900/70 to-amber-900/60 text-sm font-semibold uppercase tracking-widest`}
-          onPointerDown={(e) => { e.stopPropagation(); engine.input.strikePressed = true; }}
-          data-testid="strike-btn"
-        >
-          Strike
+        <button className="round-btn strike" onPointerDown={strike} data-testid="strike-btn" aria-label="Strike">
+          <span className="glyph">⌁</span>
+          <span className="label">Strike</span>
         </button>
       </div>
+
+      <div className="utility-cluster">
+        <button
+          className="round-btn tiny"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            engine.rig?.recenter(engine.sim, false);
+          }}
+          data-testid="recenter-btn"
+          aria-label="Recenter camera"
+        >
+          <span className="glyph">⟳</span>
+        </button>
+        <button
+          className="round-btn tiny"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            engine.setPaused(true);
+          }}
+          data-testid="pause-btn-mobile"
+          aria-label="Pause"
+        >
+          <span className="glyph">❚❚</span>
+        </button>
+      </div>
+      {!settings.showFps && <div className="touch-hint">Drag right side to look · pinch to zoom</div>}
     </div>
   );
 }

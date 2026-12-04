@@ -12,8 +12,8 @@ export default {
     // tap Start
     const b = await page.locator('[data-testid="start-btn"]').boundingBox();
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
-    await page.waitForFunction(() => window.__serpent.phase === "playing");
-    console.log("phase after tap Start:", await page.evaluate(() => window.__serpent.phase));
+    await page.waitForFunction(() => window.__serpentStore.getSnapshot().phase === "playing");
+    console.log("phase after tap Start:", await page.evaluate(() => window.__serpentStore.getSnapshot().phase));
     // joystick: touch down left, drag up (forward)
     const before = await page.evaluate(() => ({ x: window.__serpent.sim.hx, z: window.__serpent.sim.hz }));
     await touch("touchStart", [{ x: 120, y: 300, id: 1 }]);

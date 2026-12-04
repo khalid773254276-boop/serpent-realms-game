@@ -2,6 +2,31 @@
 // Pure TypeScript with no DOM dependency so it can be unit tested in Node.
 import { fbm, mulberry32, smoothstep, clamp } from "./noise";
 
+export interface RegionConfig {
+  id: string;
+  name: string;
+  chapter: number;
+  /** height amplitude multiplier */
+  relief: number;
+  /** tree density multiplier */
+  trees: number;
+  /** how open the glades are (0 = dense, 1 = sparse) */
+  openness: number;
+  /** brand colour used by the UI and by the fog / sky tint */
+  tint: [number, number, number];
+  ambient: "forest" | "mountain" | "crystal" | "ruins" | "shadow";
+}
+
+/** The long-term world roadmap. Only Emerald Forest is playable today; the rest are generated but
+ *  not yet quest-complete, which is why they are locked in the UI. */
+export const REGIONS: RegionConfig[] = [
+  { id: "emerald-forest", name: "Emerald Forest", chapter: 1, relief: 1, trees: 1, openness: 0, tint: [0.58, 0.7, 0.66], ambient: "forest" },
+  { id: "mountain-kingdom", name: "Mountain Kingdom", chapter: 2, relief: 2.6, trees: 0.45, openness: 0.6, tint: [0.62, 0.68, 0.74], ambient: "mountain" },
+  { id: "crystal-valley", name: "Crystal Valley", chapter: 3, relief: 1.4, trees: 0.6, openness: 0.3, tint: [0.6, 0.72, 0.8], ambient: "crystal" },
+  { id: "ancient-ruins", name: "Ancient Ruins", chapter: 4, relief: 0.8, trees: 0.35, openness: 0.7, tint: [0.66, 0.64, 0.55], ambient: "ruins" },
+  { id: "shadow-lands", name: "Shadow Lands", chapter: 5, relief: 1.8, trees: 1.2, openness: -0.4, tint: [0.38, 0.42, 0.46], ambient: "shadow" },
+];
+
 export const WORLD_SIZE = 256;
 export const HALF = WORLD_SIZE / 2;
 export const CHUNK = 32;
@@ -11,9 +36,9 @@ export const WATER_LEVEL = -1.7;
 export const POND = { x: 38, z: -34, r: 15 };
 export const SPAWN = { x: 0, z: 0 };
 
-/** Pure terrain surface (no props) */
-export function terrainHeight(x: number, z: number): number {
-  let h = fbm(x / 95, z / 95, 4, 11) * 11;
+/** Pure terrain surface (no props). `relief` lets other regions reuse the same generator. */
+export function terrainHeight(x: number, z: number, relief = 1): number {
+  let h = fbm(x / 95, z / 95, 4, 11) * 11 * relief;
   h += fbm(x / 30 + 40, z / 30 - 12, 3, 23) * 1.8;
   h += fbm(x / 7 + 9, z / 7 + 3, 2, 37) * 0.22;
   h += fbm(x / 2.4, z / 2.4, 2, 53) * 0.05;
@@ -26,7 +51,7 @@ export function terrainHeight(x: number, z: number): number {
   h = h * (1 - flat * 0.8) + 0.6 * flat * 0.8;
   // mountain rim keeps the player inside the world
   const r = Math.hypot(x, z);
-  h += smoothstep(PLAY_RADIUS - 8, HALF + 4, r) * 16;
+  h += smoothstep(PLAY_RADIUS - 8, HALF + 4, r) * 16 * Math.max(1, relief * 0.9);
   return h;
 }
 
@@ -52,7 +77,10 @@ export class World {
   private logCells: Log[][] = [];
   private treeCells: Tree[][] = [];
 
-  constructor(public quality = 1, seed = 1337) {
+  readonly region: RegionConfig;
+
+  constructor(public quality = 1, seed = 1337, region: RegionConfig = REGIONS[0]) {
+    this.region = region;
     for (let i = 0; i < GRID * GRID; i++) {
       this.rockCells.push([]);
       this.logCells.push([]);
@@ -75,15 +103,21 @@ export class World {
     for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) cells[cz * GRID + cx].push(item);
   }
 
+  /** height of the raw terrain in this region */
+  terrainAt(x: number, z: number): number {
+    return terrainHeight(x, z, this.region.relief);
+  }
+
   slope(x: number, z: number): number {
     const e = 0.5;
-    const dx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
-    const dz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
+    const h = this.terrainAt.bind(this);
+    const dx = (h(x + e, z) - h(x - e, z)) / (2 * e);
+    const dz = (h(x, z + e) - h(x, z - e)) / (2 * e);
     return Math.hypot(dx, dz);
   }
 
   isWater(x: number, z: number) {
-    return terrainHeight(x, z) < WATER_LEVEL;
+    return this.terrainAt(x, z) < WATER_LEVEL;
   }
 
   private generate(seed: number) {
@@ -91,12 +125,12 @@ export class World {
     const q = this.quality;
     const inClear = (x: number, z: number, pad = 0) => Math.hypot(x - SPAWN.x, z - SPAWN.z) < 13 + pad;
     const okLand = (x: number, z: number, maxSlope: number) => {
-      const h = terrainHeight(x, z);
+      const h = this.terrainAt(x, z);
       return h > WATER_LEVEL + 0.25 && this.slope(x, z) < maxSlope && Math.hypot(x, z) < HALF - 3;
     };
 
     // ---- Rocks (ellipsoidal domes; also used for collision) ----
-    const rockN = Math.floor(150 * q);
+    const rockN = Math.floor(150 * q * Math.max(0.6, this.region.relief * 0.5 + 0.5));
     for (let i = 0, tries = 0; i < rockN && tries < rockN * 20; tries++) {
       const x = (rnd() * 2 - 1) * (HALF - 4);
       const z = (rnd() * 2 - 1) * (HALF - 4);
@@ -104,7 +138,7 @@ export class World {
       const size = 0.35 + Math.pow(rnd(), 2.4) * 2.4;
       const rock: Rock = {
         x, z,
-        y: terrainHeight(x, z) - size * 0.12,
+        y: this.terrainAt(x, z) - size * 0.12,
         rx: size * (0.9 + rnd() * 0.5),
         rz: size * (0.8 + rnd() * 0.5),
         h: size * (0.5 + rnd() * 0.35),
@@ -126,8 +160,8 @@ export class World {
       const az = Math.sin(rot);
       const half = 2.2 + rnd() * 3.2;
       const r = 0.22 + rnd() * 0.3;
-      const ex0 = terrainHeight(x - ax * half, z - az * half);
-      const ex1 = terrainHeight(x + ax * half, z + az * half);
+      const ex0 = this.terrainAt(x - ax * half, z - az * half);
+      const ex1 = this.terrainAt(x + ax * half, z + az * half);
       if (ex0 < WATER_LEVEL + 0.2 || ex1 < WATER_LEVEL + 0.2) continue;
       // log rests on the higher end, slightly sunk at the middle
       const y0 = ex0 + r * 0.55;
@@ -139,12 +173,12 @@ export class World {
     }
 
     // ---- Trees: clustered via noise to create glades ----
-    const treeN = Math.floor(1200 * q);
+    const treeN = Math.floor(1200 * q * this.region.trees);
     for (let i = 0, tries = 0; i < treeN && tries < treeN * 8; tries++) {
       const x = (rnd() * 2 - 1) * (HALF - 1);
       const z = (rnd() * 2 - 1) * (HALF - 1);
       if (inClear(x, z, 2) || !okLand(x, z, 0.75)) continue;
-      const density = 0.5 + 0.9 * fbm(x / 26, z / 26, 3, 77); // <0 => open glade
+      const density = 0.5 + this.region.openness + 0.9 * fbm(x / 26, z / 26, 3, 77); // <0 => open glade
       if (rnd() > density) continue;
       const s = 0.75 + rnd() * 0.75;
       const r = 0.45 * s + 0.1;
@@ -154,7 +188,7 @@ export class World {
         if (Math.hypot(t.x - x, t.z - z) < t.r + r + 1.2) { overlap = true; break; }
       }
       if (overlap) continue;
-      const tree: Tree = { x, z, y: terrainHeight(x, z), s, rot: rnd() * Math.PI * 2, variant: Math.floor(rnd() * 3), r };
+      const tree: Tree = { x, z, y: this.terrainAt(x, z), s, rot: rnd() * Math.PI * 2, variant: Math.floor(rnd() * 3), r };
       this.trees.push(tree);
       this.insertRadius(this.treeCells, tree, x, z, 3.5);
       i++;
@@ -165,7 +199,7 @@ export class World {
         const x = (rnd() * 2 - 1) * (HALF - 2);
         const z = (rnd() * 2 - 1) * (HALF - 2);
         if (inClear(x, z, clear) && clear > 0) continue;
-        const y = terrainHeight(x, z);
+        const y = this.terrainAt(x, z);
         if (y < WATER_LEVEL + 0.1 || this.slope(x, z) > maxSlope) continue;
         if (minDist > 0 && this.treeNear(x, z, minDist)) continue;
         out.push({ x, z, y, s: minS + rnd() * (maxS - minS), rot: rnd() * Math.PI * 2, variant: Math.floor(rnd() * variants) });
@@ -183,6 +217,11 @@ export class World {
     return this.treeCells[this.cellIndex(x, z)];
   }
 
+  /** true if any trunk is within `d` metres (habitat queries) */
+  treeNearish(x: number, z: number, d: number) {
+    return this.nearbyTrees(x, z, d).some((t) => Math.hypot(t.x - x, t.z - z) < t.r + d);
+  }
+
   private treeNear(x: number, z: number, d: number) {
     for (const t of this.treeCells[this.cellIndex(x, z)]) if (Math.hypot(t.x - x, t.z - z) < t.r + d) return true;
     return false;
@@ -190,7 +229,7 @@ export class World {
 
   /** Full ground height including rocks and logs. */
   groundHeight(x: number, z: number): number {
-    let h = terrainHeight(x, z);
+    let h = this.terrainAt(x, z);
     const ci = this.cellIndex(x, z);
     const rocks = this.rockCells[ci];
     for (let i = 0; i < rocks.length; i++) {

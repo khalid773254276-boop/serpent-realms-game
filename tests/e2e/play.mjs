@@ -10,7 +10,7 @@ export default {
     // regression: the chunk containing the player must have visible instanced vegetation
     const near = await page.evaluate(() => {
       const e = window.__serpent; let n = 0;
-      for (const en of e.forest.entries) if (en.visible !== false && en.mesh.visible && Math.hypot(en.mx - e.sim.hx, en.mz - e.sim.hz) < 24) n++;
+      for (const en of e.forest.entries) if (en.mesh.visible && Math.hypot(en.mx - e.sim.hx, en.mz - e.sim.hz) < 24) n++;
       return n;
     });
     console.log("visible instanced meshes near player:", near);

@@ -53,7 +53,26 @@ function heightToNormal(hf: Float32Array, w: number, h: number, strength: number
 export const SNAKE_COLS = 30;
 export const SNAKE_ROWS = 24;
 
-export function makeSnakeTextures(q: Quality, size = 1024) {
+export interface SnakeMaps {
+  map: THREE.DataTexture;
+  normalMap: THREE.DataTexture;
+  roughnessMap: THREE.DataTexture;
+  bellyMap: THREE.DataTexture;
+  bellyNormal: THREE.DataTexture;
+  bellyRough: THREE.DataTexture;
+  headMap: THREE.DataTexture;
+}
+
+/**
+ * Complete procedural skin for the player snake.
+ *
+ * Dorsal: overlapping keeled scales in staggered rows, dorsal saddles + lateral blotches,
+ *         per-scale colour jitter and crevice ambient occlusion.
+ * Ventral: a separate scute strip — wide transverse plates running from flank to flank, with a
+ *         soft satin finish, so the belly reads as a real snake underside rather than painted colour.
+ * Head:   finer, smoother scales plus a darker crown and plate-like shields around the eyes.
+ */
+export function makeSnakeTextures(q: Quality, size = 1024): SnakeMaps {
   const W = size;
   const H = size;
   const cols = SNAKE_COLS;
@@ -64,11 +83,11 @@ export function makeSnakeTextures(q: Quality, size = 1024) {
   const albedo = new Uint8ClampedArray(W * H * 4);
   const rough = new Uint8ClampedArray(W * H * 4);
 
-  const TAN = [0.42, 0.29, 0.12];
-  const OLIVE = [0.25, 0.23, 0.09];
-  const DARK = [0.055, 0.04, 0.03];
-  const RIM = [0.8, 0.58, 0.2];
-  const CREAM = [0.9, 0.83, 0.62];
+  const TAN = [0.47, 0.32, 0.13];
+  const OLIVE = [0.27, 0.25, 0.1];
+  const DARK = [0.05, 0.036, 0.026];
+  const RIM = [0.86, 0.62, 0.21];
+  const CREAM = [0.9, 0.84, 0.64];
   const TWO_PI = Math.PI * 2;
 
   for (let y = 0; y < H; y++) {
@@ -83,97 +102,150 @@ export function makeSnakeTextures(q: Quality, size = 1024) {
       const up = Math.abs(fx - 0.5) * 2;
       const colIdx = ((c % cols) + cols) % cols;
 
-      // ---- scale height (shingled, rounded free edge, central keel) ----
-      const edgeFy = 1 - 0.3 * up * up;
+      // ---- dorsal scale height: shingled, rounded free edge, central keel, thick rear edge
+      const edgeFy = 1 - 0.32 * up * up;
       const t = fy / edgeFy;
       let hs: number;
       let gap = false;
-      if (t > 1) { hs = 0.04; gap = true; }
-      else hs = 0.2 + 0.8 * Math.pow(t, 1.6);
-      hs *= 1 - Math.pow(up, 4) * 0.55;
-      hs += (1 - up) * 0.14 * Math.min(1, t);
-
-      // ---- ventral scutes: wide plates across the belly ----
-      const bu = (u - 0.5) / 0.125;
-      const bm = smoothstep(0.365, 0.378, u) * (1 - smoothstep(0.622, 0.635, u));
-      let isBelly = bm > 0.5;
-      if (bm > 0) {
-        let ph = 0.18 + 0.82 * Math.pow(fy, 1.5);
-        ph *= 1 - Math.pow(Math.abs(bu), 6) * 0.45;
-        if (fy > 0.965) ph = 0.08;
-        hs = hs * (1 - bm) + ph * bm;
+      if (t > 1) { hs = 0.03; gap = true; }
+      else {
+        hs = 0.16 + 0.84 * Math.pow(t, 1.55);
+        // keel: a raised ridge down the middle of every scale
+        hs += (1 - up) * 0.16 * Math.min(1, t * 1.4);
+        // overlapping rear lip of the scale in front (shingling)
+        hs += Math.pow(Math.abs(t - 0.92), 2) < 0.004 ? 0.05 : 0;
       }
+      hs *= 1 - Math.pow(up, 5) * 0.6;
       hf[y * W + x] = hs;
 
-      // ---- per-scale colour (evaluated at scale centre so pattern is made of whole scales) ----
+      // ---- per-scale colour evaluated at the scale centre so patterns are made of whole scales
       const uc = (((c + 0.5 + stag) * cw) % W) / W;
       const vc = (row + 0.5) / rows;
       const phi = (uc < 0.5 ? uc : uc - 1) * TWO_PI;
       const nz = tileNoise(uc * 12, vc * 12, 12, 5) - 0.5;
       const nz2 = tileNoise(uc * 30, vc * 24, 30, 9, 24);
       let r: number, g: number, b: number;
-      const baseMix = clamp(tileFbm(uc * 6, vc * 6, 6, 3, 21) * 1.6 - 0.2, 0, 1);
+      const baseMix = clamp(tileFbm(uc * 6, vc * 6, 6, 3, 21) * 1.7 - 0.25, 0, 1);
       r = TAN[0] + (OLIVE[0] - TAN[0]) * baseMix;
       g = TAN[1] + (OLIVE[1] - TAN[1]) * baseMix;
       b = TAN[2] + (OLIVE[2] - TAN[2]) * baseMix;
-      // dorsal saddles
-      const ph1 = (phi + nz * 0.5) / 0.82;
-      const pv1 = (vc - 0.5 + nz * 0.08) / 0.24;
+      // dorsal saddles: broad dark bands broken by warm rims, irregular in v
+      const dv = vc - Math.round(vc + nz * 0.35);
+      const ph1 = (phi + nz * 1.1) / 1.05;
+      const pv1 = dv / (0.185 + 0.06 * Math.abs(Math.sin(vc * 7.7)));
       const e1 = ph1 * ph1 + pv1 * pv1;
-      // lateral blotches (offset half a period)
-      let dv = vc - Math.round(vc);
-      const ph2 = (Math.abs(phi) - 1.55 + nz * 0.35) / 0.45;
-      const pv2 = (dv + nz * 0.05) / 0.14;
+      // lateral blotches staggered half a band down the flank
+      const dv2 = vc - Math.round(vc - 0.5 + nz * 0.4);
+      const ph2 = (Math.abs(phi) - 1.5 + nz * 0.30) / 0.44;
+      const pv2 = dv2 / 0.135;
       const e2 = ph2 * ph2 + pv2 * pv2;
       let dark = 0;
       let rim = 0;
       if (e1 < 1) dark = 1; else if (e1 < 1.55) rim = 1;
-      if (e2 < 1) dark = 1; else if (e2 < 1.45 && !dark) rim = 1;
-      if (dark) { r = DARK[0] + nz2 * 0.05; g = DARK[1] + nz2 * 0.03; b = DARK[2] + nz2 * 0.02; }
+      if (e2 < 1) dark = 1; else if (e2 < 1.4 && !dark) rim = 1;
+      if (dark) { r = DARK[0] + nz2 * 0.04; g = DARK[1] + nz2 * 0.03; b = DARK[2] + nz2 * 0.02; }
       else if (rim) { r = RIM[0]; g = RIM[1]; b = RIM[2]; }
-      // paler flank towards belly
-      const flankToBelly = smoothstep(0.26, 0.36, u) * (1 - smoothstep(0.64, 0.74, u));
+      // paler flank just before the belly plates
+      const flankToBelly = smoothstep(0.3, 0.42, u) * (1 - smoothstep(0.58, 0.7, u));
       if (!dark) {
-        r += (CREAM[0] - r) * flankToBelly * 0.3;
-        g += (CREAM[1] - g) * flankToBelly * 0.3;
-        b += (CREAM[2] - b) * flankToBelly * 0.3;
+        r += (CREAM[0] - r) * flankToBelly * 0.45;
+        g += (CREAM[1] - g) * flankToBelly * 0.45;
+        b += (CREAM[2] - b) * flankToBelly * 0.45;
       }
-      if (isBelly) {
-        r = CREAM[0]; g = CREAM[1]; b = CREAM[2];
-        const sp = hash2(colIdx, row, 3);
-        if (sp < 0.2) { r *= 0.62; g *= 0.6; b *= 0.55; }
-        const edgeDark = smoothstep(0.7, 1, Math.abs(bu));
-        r *= 1 - edgeDark * 0.25; g *= 1 - edgeDark * 0.25; b *= 1 - edgeDark * 0.3;
-      }
-      // per-scale variation + ambient occlusion in the crevices
-      const v = 0.9 + hash2(colIdx, row, 1) * 0.22;
-      let ao = 0.55 + 0.6 * Math.min(1, hs);
-      if (gap) ao *= 0.5;
-      const k = v * ao;
+      // per-scale variety + crevice AO
+      const v = 0.88 + hash2(colIdx, row, 1) * 0.26;
+      let ao = 0.5 + 0.66 * Math.min(1, hs);
+      if (gap) ao *= 0.42;
+      const kk = v * ao;
       const i = (y * W + x) * 4;
-      albedo[i] = clamp(r * k, 0, 1) * 255;
-      albedo[i + 1] = clamp(g * k, 0, 1) * 255;
-      albedo[i + 2] = clamp(b * k, 0, 1) * 255;
+      albedo[i] = clamp(r * kk, 0, 1) * 255;
+      albedo[i + 1] = clamp(g * kk, 0, 1) * 255;
+      albedo[i + 2] = clamp(b * kk, 0, 1) * 255;
       albedo[i + 3] = 255;
 
-      // roughness: raised scale faces are glossier; belly satin
-      let rr = 0.36 + (1 - Math.min(1, hs)) * 0.32 + (isBelly ? 0.12 : 0) + (dark ? 0.06 : 0);
-      rr += (hash2(colIdx, row, 7) - 0.5) * 0.08;
-      const rv = clamp(rr, 0.1, 1) * 255;
+      let rr = 0.3 + (1 - Math.min(1, hs)) * 0.34 + (dark ? 0.07 : 0);
+      rr += (hash2(colIdx, row, 7) - 0.5) * 0.09;
+      const rv = clamp(rr, 0.08, 1) * 255;
       rough[i] = rv; rough[i + 1] = rv; rough[i + 2] = rv; rough[i + 3] = 255;
     }
   }
-  const normal = heightToNormal(hf, W, H, 7.0);
+  const normal = heightToNormal(hf, W, H, 8.5);
+
+  // ---- ventral scutes: WIDE transverse plates (one plate per ~2 dorsal rows) with soft gaps
+  const BW = Math.max(128, Math.round(size / 2));
+  const BH = BW;
+  const bAlb = new Uint8ClampedArray(BW * BH * 4);
+  const bRough = new Uint8ClampedArray(BW * BH * 4);
+  const bH = new Float32Array(BW * BH);
+  const plates = 12;
+  for (let y = 0; y < BH; y++) {
+    const v = y / BH;
+    const pv = v * plates;
+    const pi = Math.floor(pv);
+    const pf = pv - pi;
+    // plate body is convex, with a dark seam at each joint
+    const seam = smoothstep(0.0, 0.09, pf) * (1 - smoothstep(0.91, 1.0, pf));
+    for (let x = 0; x < BW; x++) {
+      const u = x / BW;
+      const across = Math.abs(u - 0.5) * 2;
+      const hgt = (0.22 + 0.78 * Math.pow(Math.sin(Math.PI * clamp(pf, 0, 1)), 1.4)) * (1 - Math.pow(across, 5) * 0.4);
+      bH[y * BW + x] = 0.15 + 0.85 * hgt;
+      const shade = (0.4 + 0.34 * hgt) * (0.66 + 0.34 * seam);
+      const warm = 0.9 + 0.1 * tileNoise(u * 24, v * 40, 24, 3);
+      // a real snake belly is a warm grey-cream, never paper white
+      const base = [0.74, 0.68, 0.5];
+      const i = (y * BW + x) * 4;
+      bAlb[i] = clamp((base[0] + 0.1 * tileNoise(u * 9, v * 30, 9, 11)) * shade * warm, 0, 1) * 255;
+      bAlb[i + 1] = clamp((base[1] + 0.09 * tileNoise(u * 9, v * 30, 9, 12)) * shade * warm, 0, 1) * 255;
+      bAlb[i + 2] = clamp((base[2] + 0.07 * tileNoise(u * 9, v * 30, 9, 13)) * shade, 0, 1) * 255;
+      bAlb[i + 3] = 255;
+      const rr = clamp(0.5 + (1 - hgt) * 0.22, 0.2, 0.95) * 255;
+      bRough[i] = rr; bRough[i + 1] = rr; bRough[i + 2] = rr; bRough[i + 3] = 255;
+    }
+  }
+  const bNormal = heightToNormal(bH, BW, BH, 9.0);
+
+  // ---- head overlay: finer scales, darker crown, pale labial shields
+  const HW = Math.max(128, Math.round(size / 2));
+  const HH = HW;
+  const headCols = 18; // denser head scales per girth than the body
+  const hAlb = new Uint8ClampedArray(HW * HH * 4);
+  const hhH = new Float32Array(HW * HH);
+  for (let y = 0; y < HH; y++) {
+    const v = y / HH;
+    for (let x = 0; x < HW; x++) {
+      const u = x / HW;
+      // faint staggered scale grid multiplied over the plate noise
+      const sq = Math.abs(((u * headCols) % 1) - 0.5) * 2;
+      const sr = Math.abs(((v * 46) % 1) - 0.5) * 2;
+      const seamMask = smoothstep(0.78, 1, sq) * 0.5 + smoothstep(0.8, 1, sr) * 0.5;
+      const n = tileFbm(u * 26, v * 26, 26, 2, 33);
+      const plate = 0.5 + 0.5 * Math.cos((u * 34 + Math.sin(v * 12) * 1.2) * Math.PI * 2);
+      const hgt = 0.3 + 0.4 * n + 0.3 * Math.pow(plate, 3);
+      hhH[y * HW + x] = hgt;
+      const crown = smoothstep(0.62, 0.95, 1 - Math.abs(u - 0.5) * 2) * (1 - smoothstep(0.55, 0.9, v));
+      const shield = smoothstep(0.55, 0.9, plate) * (1 - crown);
+      const base = [0.3, 0.22, 0.1];
+      const k = (0.75 + 0.5 * hgt) * (1 - seamMask * 0.45);
+      const i = (y * HW + x) * 4;
+      hAlb[i] = clamp(base[0] * k * (1 - crown * 0.55) + shield * 0.1, 0, 1) * 255;
+      hAlb[i + 1] = clamp(base[1] * k * (1 - crown * 0.6) + shield * 0.08, 0, 1) * 255;
+      hAlb[i + 2] = clamp(base[2] * k * (1 - crown * 0.65) + shield * 0.05, 0, 1) * 255;
+      hAlb[i + 3] = 255;
+    }
+  }
+
   return {
     map: dataTex(albedo, W, H, true, q.aniso),
     normalMap: dataTex(normal, W, H, false, q.aniso),
     roughnessMap: dataTex(rough, W, H, false, q.aniso),
+    bellyMap: dataTex(bAlb, BW, BH, true, q.aniso),
+    bellyNormal: dataTex(bNormal, BW, BH, false, q.aniso),
+    bellyRough: dataTex(bRough, BW, BH, false, q.aniso),
+    headMap: dataTex(hAlb, HW, HH, true, q.aniso),
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// BARK
-// ---------------------------------------------------------------------------------------------
 export function makeBarkTextures(q: Quality, size = 512) {
   const W = size, H = size;
   const hf = new Float32Array(W * H);
@@ -549,34 +621,63 @@ export function makeEyeTexture(q: Quality) {
   const cv = document.createElement("canvas");
   cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
-  ctx.fillStyle = "#1a1208";
+  // sclera / orbital shadow base
+  ctx.fillStyle = "#160f07";
   ctx.fillRect(0, 0, W, H);
   // +z of a three.js sphere faces u=0.25, v=0.5
   const cx = W * 0.25, cy = H * 0.5;
-  const R = H * 0.34;
-  const g = ctx.createRadialGradient(cx, cy, R * 0.15, cx, cy, R);
-  g.addColorStop(0, "#f2b32a");
-  g.addColorStop(0.45, "#d98a14");
-  g.addColorStop(0.85, "#8a4a0a");
+  const R = H * 0.36;
+  // outer ring of pigmented skin (should read as scales around the eye)
+  const skin = ctx.createRadialGradient(cx, cy, R * 0.95, cx, cy, R * 1.55);
+  skin.addColorStop(0, "#3b2f14");
+  skin.addColorStop(1, "#140f06");
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 1.55, 0, Math.PI * 2);
+  ctx.fill();
+  // amber iris with a hot limb and a darker root
+  const g = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R);
+  g.addColorStop(0, "#ffd873");
+  g.addColorStop(0.28, "#f3ad2c");
+  g.addColorStop(0.62, "#c47c12");
+  g.addColorStop(0.88, "#7d4007");
   g.addColorStop(1, "#2a1606");
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
   ctx.fill();
-  // iris fibres
-  ctx.strokeStyle = "rgba(255,225,120,0.35)";
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 70; i++) {
-    const a = (i / 70) * Math.PI * 2;
+  // radial iris fibres, denser near the pupil
+  for (let i = 0; i < 150; i++) {
+    const a = (i / 150) * Math.PI * 2 + Math.sin(i * 7.3) * 0.02;
+    const r0 = R * (0.28 + (i % 5) * 0.02);
+    const r1 = R * (0.7 + ((i * 13) % 7) * 0.04);
+    ctx.strokeStyle = i % 3 === 0 ? "rgba(255,238,168,0.4)" : "rgba(120,60,10,0.33)";
+    ctx.lineWidth = i % 4 === 0 ? 1.6 : 0.9;
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * R * 0.3, cy + Math.sin(a) * R * 0.3);
-    ctx.lineTo(cx + Math.cos(a) * R * 0.95, cy + Math.sin(a) * R * 0.95);
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
     ctx.stroke();
   }
-  // vertical slit pupil
-  ctx.fillStyle = "#050302";
+  // collarette ring
+  ctx.strokeStyle = "rgba(255,236,160,0.5)";
+  ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, R * 0.15, R * 0.88, 0, 0, Math.PI * 2);
+  ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2);
+  ctx.stroke();
+  // vertical slit pupil, slightly tapered
+  ctx.fillStyle = "#040202";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - R * 0.9);
+  ctx.bezierCurveTo(cx + R * 0.17, cy - R * 0.45, cx + R * 0.17, cy + R * 0.45, cx, cy + R * 0.9);
+  ctx.bezierCurveTo(cx - R * 0.17, cy + R * 0.45, cx - R * 0.17, cy - R * 0.45, cx, cy - R * 0.9);
+  ctx.fill();
+  // specular catchlights (baked, so the eye glints even at low graphics settings)
+  const gl = ctx.createRadialGradient(cx + R * 0.34, cy - R * 0.42, 0, cx + R * 0.34, cy - R * 0.42, R * 0.3);
+  gl.addColorStop(0, "rgba(255,255,255,0.95)");
+  gl.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = gl;
+  ctx.beginPath();
+  ctx.arc(cx + R * 0.34, cy - R * 0.42, R * 0.3, 0, Math.PI * 2);
   ctx.fill();
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;

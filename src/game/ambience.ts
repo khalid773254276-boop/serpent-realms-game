@@ -1,152 +1,276 @@
-// Atmosphere: volumetric-style light shafts (sheared additive cards), drifting dust/pollen, eat-burst particles.
-import * as THREE from "three";
-import { World, HALF, WATER_LEVEL } from "./world";
-import { SUN_DIR } from "./sky";
+// Fully procedural ambience: wind bed, canopy rustle, water lapping, insect chatter, body rustle
+// while slithering, a strike hiss and a feeding thump — all synthesised with WebAudio, no assets.
+//
+// Audio is created lazily on the first user gesture (mobile browsers refuse to start an
+// AudioContext otherwise) and degrades to silence when WebAudio is unavailable.
+import { WATER_LEVEL, POND } from "./world";
 import { mulberry32 } from "./noise";
 
 export class Ambience {
-  readonly group = new THREE.Group();
-  private shafts: { mesh: THREE.Mesh; phase: number; x: number; z: number }[] = [];
-  private dust: THREE.Points;
-  private dustPos: Float32Array;
-  private dustSeed: Float32Array;
-  private burst: THREE.Points;
-  private burstPos: Float32Array;
-  private burstVel: Float32Array;
-  private burstLife: Float32Array;
+  volume = 0.7;
+  muted = false;
+  /** number of dust motes; scaled by the graphics tier */
+  dustCount = 420;
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private waterGain: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
+  private started = false;
+  private lastInsect = 0;
+  private lastBird = 0;
+  private lastRustle = 0;
+  private time = 0;
+  private rnd = mulberry32(9911);
+  private nearWater = 0;
 
-  constructor(world: World, quality: number) {
-    // ---- light shafts
-    const cv = document.createElement("canvas");
-    cv.width = 64; cv.height = 256;
-    const c = cv.getContext("2d")!;
-    const gv = c.createLinearGradient(0, 0, 0, 256);
-    gv.addColorStop(0, "rgba(255,255,255,0)");
-    gv.addColorStop(0.35, "rgba(255,255,255,0.85)");
-    gv.addColorStop(0.8, "rgba(255,255,255,0.5)");
-    gv.addColorStop(1, "rgba(255,255,255,0)");
-    c.fillStyle = gv;
-    c.fillRect(0, 0, 64, 256);
-    c.globalCompositeOperation = "destination-in";
-    const gh = c.createLinearGradient(0, 0, 64, 0);
-    gh.addColorStop(0, "rgba(0,0,0,0)");
-    gh.addColorStop(0.5, "rgba(0,0,0,1)");
-    gh.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = gh;
-    c.fillRect(0, 0, 64, 256);
-    const shaftTex = new THREE.CanvasTexture(cv);
-    shaftTex.colorSpace = THREE.SRGBColorSpace;
+  constructor(volume = 0.7, mute = false) {
+    this.volume = volume;
+    this.muted = mute;
+  }
 
-    const rnd = mulberry32(4242);
-    const n = Math.floor(26 * quality) + 8;
-    const Hs = 30;
-    const shear = new THREE.Vector2(SUN_DIR.x, SUN_DIR.z).multiplyScalar(Hs / SUN_DIR.y);
-    for (let i = 0; i < n; i++) {
-      const x = (rnd() * 2 - 1) * (HALF - 20);
-      const z = (rnd() * 2 - 1) * (HALF - 20);
-      const w = 2.2 + rnd() * 3.5;
-      const geo = new THREE.BufferGeometry();
-      const verts: number[] = [];
-      const uvs: number[] = [];
-      const idx: number[] = [];
-      for (let k = 0; k < 2; k++) {
-        const a = k * Math.PI * 0.5 + rnd() * 0.5;
-        const dx = Math.cos(a) * w, dz = Math.sin(a) * w;
-        const b = verts.length / 3;
-        verts.push(-dx, 0, -dz, dx, 0, dz, dx + shear.x, Hs, dz + shear.y, -dx + shear.x, Hs, -dz + shear.y);
-        uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
-        idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  /** Call from a real user gesture (Begin the Hunt button / first touch). */
+  unlock() {
+    if (this.started) {
+      this.ctx?.resume?.().catch(() => {});
+      return;
+    }
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    try {
+      const ctx = new Ctor();
+      this.ctx = ctx;
+      this.master = ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : this.volume * 0.5;
+      this.master.connect(ctx.destination);
+      // pink-ish noise buffer reused by wind, water and rustle
+      const len = Math.floor(ctx.sampleRate * 2.5);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + w * 0.099;
+        b1 = 0.963 * b1 + w * 0.2965;
+        b2 = 0.57 * b2 + w * 1.0526;
+        d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.16;
       }
-      geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(idx);
-      const mat = new THREE.MeshBasicMaterial({
-        map: shaftTex, color: new THREE.Color(1.0, 0.86, 0.55), transparent: true, opacity: 0.1,
-        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      const y = Math.max(world.groundHeight(x, z), WATER_LEVEL) - 1;
-      mesh.position.set(x, y, z);
-      mesh.renderOrder = 5;
-      this.group.add(mesh);
-      this.shafts.push({ mesh, phase: rnd() * 10, x, z });
-    }
+      this.noiseBuf = buf;
 
-    // ---- dust motes / pollen
-    const nd = Math.floor(500 * quality) + 100;
-    this.dustPos = new Float32Array(nd * 3);
-    this.dustSeed = new Float32Array(nd * 3);
-    for (let i = 0; i < nd; i++) {
-      this.dustSeed[i * 3] = rnd(); this.dustSeed[i * 3 + 1] = rnd(); this.dustSeed[i * 3 + 2] = rnd();
-    }
-    const dg = new THREE.BufferGeometry();
-    dg.setAttribute("position", new THREE.BufferAttribute(this.dustPos, 3));
-    const sprite = (() => {
-      const s = document.createElement("canvas"); s.width = s.height = 32;
-      const x = s.getContext("2d")!;
-      const g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-      g.addColorStop(0, "rgba(255,245,210,1)"); g.addColorStop(1, "rgba(255,245,210,0)");
-      x.fillStyle = g; x.fillRect(0, 0, 32, 32);
-      return new THREE.CanvasTexture(s);
-    })();
-    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ map: sprite, size: 0.09, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
-    this.dust.frustumCulled = false;
-    this.group.add(this.dust);
+      // wind bed: filtered noise with a slowly breathing lowpass
+      const wind = ctx.createBufferSource();
+      wind.buffer = buf;
+      wind.loop = true;
+      const windFilter = ctx.createBiquadFilter();
+      windFilter.type = "lowpass";
+      windFilter.frequency.value = 420;
+      windFilter.Q.value = 0.6;
+      const windGain = ctx.createGain();
+      windGain.gain.value = 0.12;
+      wind.connect(windFilter).connect(windGain).connect(this.master);
+      wind.start();
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 0.08;
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.value = 180;
+      lfo.connect(lfoGain).connect(windFilter.frequency);
+      lfo.start();
+      this.windGain = windGain;
 
-    // ---- burst particles
-    const nb = 48;
-    this.burstPos = new Float32Array(nb * 3).fill(-9999);
-    this.burstVel = new Float32Array(nb * 3);
-    this.burstLife = new Float32Array(nb);
-    const bg = new THREE.BufferGeometry();
-    bg.setAttribute("position", new THREE.BufferAttribute(this.burstPos, 3));
-    this.burst = new THREE.Points(bg, new THREE.PointsMaterial({ map: sprite, size: 0.16, color: 0xffb070, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
-    this.burst.frustumCulled = false;
-    this.group.add(this.burst);
-  }
-
-  emit(x: number, y: number, z: number) {
-    let n = 0;
-    for (let i = 0; i < this.burstLife.length && n < 20; i++) {
-      if (this.burstLife[i] > 0) continue;
-      this.burstPos[i * 3] = x; this.burstPos[i * 3 + 1] = y; this.burstPos[i * 3 + 2] = z;
-      const a = Math.random() * Math.PI * 2;
-      const s = 0.6 + Math.random() * 1.4;
-      this.burstVel[i * 3] = Math.cos(a) * s; this.burstVel[i * 3 + 1] = 1 + Math.random() * 1.6; this.burstVel[i * 3 + 2] = Math.sin(a) * s;
-      this.burstLife[i] = 0.7 + Math.random() * 0.5;
-      n++;
+      // water: bandpassed noise, only audible near the pond
+      const water = ctx.createBufferSource();
+      water.buffer = buf;
+      water.loop = true;
+      const wf = ctx.createBiquadFilter();
+      wf.type = "bandpass";
+      wf.frequency.value = 900;
+      wf.Q.value = 1.2;
+      const wg = ctx.createGain();
+      wg.gain.value = 0;
+      water.connect(wf).connect(wg).connect(this.master);
+      water.start();
+      this.waterGain = wg;
+      this.started = true;
+    } catch {
+      this.ctx = null;
     }
   }
 
+  setVolume(v: number, muted: boolean) {
+    this.volume = v;
+    this.muted = muted;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : v * 0.5, this.ctx.currentTime, 0.1);
+  }
+
+  /** Wind + water + insects; called every frame with the player position. */
   update(dt: number, px: number, py: number, pz: number, t: number) {
-    const R = 22;
-    const nd = this.dustPos.length / 3;
-    for (let i = 0; i < nd; i++) {
-      const sx = this.dustSeed[i * 3], sy = this.dustSeed[i * 3 + 1], sz = this.dustSeed[i * 3 + 2];
-      // wrap into a box centred on the player
-      let x = ((sx * 2 * R + t * 0.15 * (0.5 + sy) + Math.sin(t * 0.6 + sz * 20) * 0.6 - px + R) % (2 * R) + 2 * R) % (2 * R) - R;
-      let z = ((sz * 2 * R + t * 0.1 * (0.5 + sx) + Math.cos(t * 0.5 + sx * 20) * 0.6 - pz + R) % (2 * R) + 2 * R) % (2 * R) - R;
-      const y = py - 0.5 + sy * 7 + Math.sin(t * 0.8 + sx * 30) * 0.3;
-      this.dustPos[i * 3] = px + x;
-      this.dustPos[i * 3 + 1] = y;
-      this.dustPos[i * 3 + 2] = pz + z;
-      x = z = 0;
+    this.time = t;
+    if (!this.ctx || !this.started) return;
+    const dp = Math.hypot(px - POND.x, pz - POND.z);
+    const targetWater = Math.max(0, 1 - dp / (POND.r * 2.6)) * 0.22;
+    this.nearWater += (targetWater - this.nearWater) * Math.min(1, dt * 1.5);
+    if (this.waterGain) this.waterGain.gain.setTargetAtTime(this.nearWater, this.ctx.currentTime, 0.2);
+    if (this.windGain) {
+      const gust = 0.09 + 0.05 * (0.5 + 0.5 * Math.sin(t * 0.21)) + 0.02 * Math.sin(t * 0.73 + 1.2);
+      const height = Math.max(0, 1 - py / 6) * 0.02;
+      this.windGain.gain.setTargetAtTime(gust + height, this.ctx.currentTime, 0.35);
     }
-    (this.dust.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    for (let i = 0; i < this.burstLife.length; i++) {
-      if (this.burstLife[i] <= 0) continue;
-      this.burstLife[i] -= dt;
-      this.burstVel[i * 3 + 1] -= 3 * dt;
-      this.burstPos[i * 3] += this.burstVel[i * 3] * dt;
-      this.burstPos[i * 3 + 1] += this.burstVel[i * 3 + 1] * dt;
-      this.burstPos[i * 3 + 2] += this.burstVel[i * 3 + 2] * dt;
-      if (this.burstLife[i] <= 0) this.burstPos[i * 3 + 1] = -9999;
+    // insects: intermittent chirps, denser under the canopy
+    if (t - this.lastInsect > 0.35 + this.rnd() * 1.6) {
+      this.lastInsect = t;
+      this.chirp(3600 + this.rnd() * 1400, 0.03 + this.rnd() * 0.03, 0.05 + this.rnd() * 0.06);
     }
-    (this.burst.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    for (const s of this.shafts) {
-      const d = Math.hypot(s.x - px, s.z - pz);
-      s.mesh.visible = d < 110;
-      if (s.mesh.visible) (s.mesh.material as THREE.MeshBasicMaterial).opacity = 0.075 + 0.05 * Math.sin(t * 0.4 + s.phase);
+    if (t - this.lastBird > 7 + this.rnd() * 14) {
+      this.lastBird = t;
+      this.birdCall();
     }
+    void py;
   }
+
+  private chirp(freq: number, dur: number, gain: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.value = freq;
+    const g = ctx.createGain();
+    const now = ctx.currentTime;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(gain, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + dur + 0.02);
+    // a second pulse makes it read as a cricket rather than a beep
+    const o2 = ctx.createOscillator();
+    o2.type = "sine";
+    o2.frequency.value = freq * 1.5;
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0, now + dur * 1.3);
+    g2.gain.linearRampToValueAtTime(gain * 0.6, now + dur * 1.4);
+    g2.gain.exponentialRampToValueAtTime(0.0001, now + dur * 1.9);
+    o2.connect(g2).connect(this.master);
+    o2.start(now + dur * 1.3);
+    o2.stop(now + dur * 2);
+  }
+
+  private birdCall() {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noiseBuf) return;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "triangle";
+    const f0 = 1100 + this.rnd() * 900;
+    o.frequency.setValueAtTime(f0, now);
+    o.frequency.exponentialRampToValueAtTime(f0 * (0.55 + this.rnd() * 0.5), now + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(0.035, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + 0.25);
+  }
+
+  /** Body dragging through leaf litter while slithering. */
+  rustle(intensity: number) {
+    if (!this.ctx || !this.started || !this.master || !this.noiseBuf) return;
+    if (this.time - this.lastRustle < 0.18) return;
+    this.lastRustle = this.time;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = 0.8 + Math.random() * 0.4;
+    const f = ctx.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = 2400 + Math.random() * 1400;
+    f.Q.value = 0.8;
+    const g = ctx.createGain();
+    const amp = 0.02 + 0.05 * Math.min(1, intensity);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now);
+    src.stop(now + 0.16);
+  }
+
+  /** Strike hiss. */
+  hiss() {
+    this.burst(5200, 0.18, 0.12);
+  }
+
+  strike() {
+    this.hiss();
+  }
+
+  private burst(cutoff: number, dur: number, amp: number) {
+    if (!this.ctx || !this.master || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = "highpass";
+    f.frequency.value = cutoff;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  /** Low thump when prey is swallowed. */
+  gulp() {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(150, now);
+    o.frequency.exponentialRampToValueAtTime(58, now + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + 0.26);
+    this.burst(1400, 0.1, 0.05);
+  }
+
+  deathCue() {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(220, now);
+    o.frequency.exponentialRampToValueAtTime(70, now + 1.4);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + 1.7);
+  }
+
+  dispose() {
+    try {
+      this.ctx?.close();
+    } catch {
+      /* ignore */
+    }
+    this.ctx = null;
+    this.started = false;
+  }
+
+  get isUnderwater() {
+    return false;
+  }
+
+  static waterLevel = WATER_LEVEL;
 }
